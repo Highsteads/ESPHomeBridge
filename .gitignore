@@ -18,3 +18,4 @@ test-fixtures/esp-dining-room-rgb-rig.yaml
 
 # Test runner artefacts
 .pytest_cache/
+AGENTS.md

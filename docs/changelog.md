@@ -7,6 +7,24 @@ nav_order: 9
 
 The newest version is at the top.
 
+## 0.11.0 — 10 December 2026
+
+Everything in this version is built from the ESPHome documents (the native API as its own Python library, aioesphomeapi, describes it) and has not yet been proven on real hardware. Reports are welcome.
+
+**Every further control gets a device of its own.** A device's main control is still its own Indigo device, made and named as before. Each further switch, light, fan, blind, thermostat, lock, valve, siren, alarm panel or media player now gets an Indigo device too, named after the device and the control, in the same folder and grouped with it. So each relay on a four-relay board is a switch in Indigo, with its own on and off. Settings and diagnostic entities, and a plug's little status light, get no device. A device you delete is not made again; **Make Devices for Every Control** in the Plugins menu brings them all back. The new setting **Make a device for every further control** turns this off. Existing devices are not changed or made again.
+
+**Valves, sirens, alarm panels and media players.** A valve is a dimmer, where the level is how far open it is. A siren is a relay, and **Sound Siren** picks its tone, volume and how long it sounds. An alarm panel shows its state (armed away, disarmed, triggered and so on), and **Alarm Panel Command** arms or disarms it with a code. A media player is a relay, where on means playing, and **Media Player Command** plays, pauses, stops, mutes, sets the volume or plays a sound from an address.
+
+**Text, date, time, event and update entities are shown.** Each is a state on the device. **Set Text Entity**, **Set Date or Time Entity** and **Install Firmware Update** change them.
+
+**Run a device's own actions.** The actions written under `api: actions:` in a device's configuration are listed in the new **Run Node Action** action, with the arguments each one takes. Type the arguments as `name=value; name=value`.
+
+**Control any entity on a device.** **Control an Entity on the Node** turns on, off, toggles, stops or sets the level of any switch, light, fan, blind, lock, valve, siren or media player on the device, settings entities included. **Stop Cover or Valve** stops a blind or valve where it is.
+
+**Two new triggers.** **Node Event Received** fires when an event entity reports, such as a doorbell press or a button's double click, and can be limited to one device, one entity and one event type. **Node Sent a Call** fires when a device sends `homeassistant.event` or `homeassistant.action`, such as a tag scan. The plugin never carries out a call itself; the trigger's actions decide what happens.
+
+**A device's own log in the Event Log.** Tick **Forward this node's log** in a device's settings and choose how much: errors, warnings, information or everything. It is off to start with.
+
 ## 0.10.1 — 5 October 2026
 
 **A device that moves to a new network address is found there.** When your router gave an ESPHome device a new address, the plugin kept trying the old one until it was restarted. It now hears the device announce its new address, says so once in the Event Log, and connects there, straight away even if it had given up on it.

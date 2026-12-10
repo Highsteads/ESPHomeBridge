@@ -16,6 +16,11 @@
         <CallbackMethod>menuDumpEntities</CallbackMethod>
     </MenuItem>
 
+    <MenuItem id="remakeEntityDevices">
+        <Name>Make Devices for Every Control</Name>
+        <CallbackMethod>menuRemakeEntityDevices</CallbackMethod>
+    </MenuItem>
+
     <MenuItem id="sep0" isSeparator="true"/>
 
     <MenuItem id="otaUpload">

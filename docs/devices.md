@@ -34,7 +34,15 @@ Each reading or control on the ESPHome device becomes a state named after it, so
 | A number setting | The number. The **Set Number Entity Value** action changes it. |
 | A select setting (a list of options) | The option chosen. The **Set Select Entity Option** action changes it. |
 | A button | No state — the **Press ESPHome Button** action presses it. |
-| A second switch, light, fan, blind or lock | On or off, and for a light, fan or blind a matching **Level** from 0 to 100. These are shown, not controlled, from Indigo. |
+| A second switch, light, fan, blind, lock, valve or siren | On or off, and for a light, fan, blind or valve a matching **Level** from 0 to 100. Each also gets a device of its own (see **Entity devices** below), and **Control an Entity on the Node** reaches it from the node. |
+| An alarm panel | Its state as a word: **disarmed**, **armed_away**, **armed_home**, **armed_night**, **armed_vacation**, **armed_custom_bypass**, **pending**, **arming**, **disarming** or **triggered**. |
+| A media player | **idle**, **playing**, **paused** or **announcing**, and a matching **Volume** from 0 to 100. |
+| A text entity | The text. **Set Text Entity** changes it. |
+| A date, time or date-and-time entity | As `2026-12-25`, `07:30:00` or `2026-12-25 07:30:00`, in local time. **Set Date or Time Entity** changes it. |
+| An event entity, such as a doorbell | The last event type it reported, such as `double_click`. The **Node Event Received** trigger fires on each one. |
+| An update entity | A sentence such as "Version 2026.12.0 is available (running 2026.11.2)", and a matching **Available** that is true while an update is waiting. **Install Firmware Update** installs it. |
+
+Every device also has **lastNodeCall** and **lastNodeCallData**, which hold the last `homeassistant.event` or `homeassistant.action` the device sent and what came with it.
 
 When a device has nothing to report for a reading — ESPHome's way of saying "no reading" — the plugin leaves the last good value in place rather than writing a blank.
 
@@ -104,6 +112,24 @@ For a device with readings and nothing to control, such as a power-monitoring pl
 
 For a device with nothing to control and no number readings — only text or on/off readings, say. The device list shows its **Status**, and its readings are states, as above.
 
+## Entity devices
+
+The device's main control is the device described above. Each further switch, light, fan, blind, thermostat, lock, valve, siren, alarm panel or media player gets an Indigo device of its own, named after the device and the control, such as **Workshop Board - Relay 2**. It goes in the same folder and is grouped with the main device, so Indigo shows them together. Indigo's usual controls work on it in the same way as on the main kinds above, and its **Connected** state follows the device's connection.
+
+Settings and diagnostic entities, and a plug's status light, get no device of their own; **Control an Entity on the Node** reaches them. A device you delete is not made again, until you choose **Make Devices for Every Control** from the Plugins menu. To have none of these, untick **Make a device for every further control** in the plugin's settings.
+
+| Kind | In Indigo |
+|---|---|
+| **ESPHome Valve** | A dimmer, where the level is how far open it is. **Turn On** opens it fully, **Turn Off** closes it. A valve that only opens and shuts takes no level between. **Operation** shows **idle**, **opening** or **closing**. |
+| **ESPHome Siren** | A relay. **Turn On** sounds it with its own default tone; **Sound Siren** picks the tone, volume and seconds. Its settings list the tones it offers. |
+| **ESPHome Alarm Panel** | Shows **Alarm State**, **Armed** and **Triggered**. **Alarm Panel Command** arms, disarms or triggers it. |
+| **ESPHome Media Player** | A relay, where on means playing. **Turn On** plays, **Turn Off** pauses (or stops, if the player cannot pause). **Player State**, **Volume** and **Muted** show what it is doing. **Media Player Command** does the rest. |
+| **ESPHome Switch**, **Light**, **Fan**, **Cover**, **Lock**, **Climate** | A second control of these kinds, working as the node kinds above do. |
+
+When the plugin first makes one of these devices it writes a line in the Event Log saying the kind is built from the ESPHome documents and not yet proven, and asking for a report.
+
 ## What I have tested
 
 I have tested switches, lights, fans, blinds and sensors on Athom smart plugs and an ESP32 board of my own. Colour lights, thermostats and locks are in the plugin but I have no ESPHome hardware of those kinds to test them on, so if you have, a report on [GitHub](https://github.com/Highsteads/ESPHomeBridge/issues) would help a great deal.
+
+**Built from the documents, not yet proven:** entity devices for a second control, valves, sirens, alarm panels, media players, and text, date, time, event and update entities. None of the hardware here has them.

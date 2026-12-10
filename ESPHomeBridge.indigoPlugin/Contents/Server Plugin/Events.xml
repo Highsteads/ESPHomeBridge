@@ -28,4 +28,49 @@
         </ConfigUI>
     </Event>
 
+    <Event id="nodeEventReceived">
+        <Name>Node Event Received (event entity)</Name>
+        <ConfigUI>
+            <Field id="nodeDeviceId" type="menu" defaultValue="any">
+                <Label>Node:</Label>
+                <List class="self" method="getNodeDevicesForTrigger" filter=""/>
+                <CallbackMethod>triggerNodeChanged</CallbackMethod>
+            </Field>
+            <Field id="entityStateId" type="menu" defaultValue="any">
+                <Label>Event entity:</Label>
+                <List class="self" method="getEventEntitiesForTrigger" filter="" dynamicReload="true"/>
+            </Field>
+            <Field id="eventType" type="textfield" defaultValue="">
+                <Label>Event type (blank for any):</Label>
+            </Field>
+            <Field id="eventHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Fires when an ESPHome event entity (a doorbell, a button's single or double press) reports an event. The event type is one of those named in the node's YAML, for example double_click. The node device's state for the entity holds the last one.</Label>
+            </Field>
+        </ConfigUI>
+    </Event>
+
+    <Event id="nodeCallReceived">
+        <Name>Node Sent a Call (homeassistant.event or action)</Name>
+        <ConfigUI>
+            <Field id="nodeDeviceId" type="menu" defaultValue="any">
+                <Label>Node:</Label>
+                <List class="self" method="getNodeDevicesForTrigger" filter=""/>
+            </Field>
+            <Field id="callKind" type="menu" defaultValue="any">
+                <Label>Kind of call:</Label>
+                <List>
+                    <Option value="any">Event or action</Option>
+                    <Option value="event">Event (homeassistant.event, tag scans)</Option>
+                    <Option value="action">Action (homeassistant.action)</Option>
+                </List>
+            </Field>
+            <Field id="callName" type="textfield" defaultValue="">
+                <Label>Name (blank for any):</Label>
+            </Field>
+            <Field id="callHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Name is the event or action the node's YAML sends, for example esphome.doorbell_pressed or esphome.tag_scanned. The plugin never carries out the action itself: this trigger's own actions decide what happens. The node device's lastNodeCall and lastNodeCallData states hold what was sent.</Label>
+            </Field>
+        </ConfigUI>
+    </Event>
+
 </Events>

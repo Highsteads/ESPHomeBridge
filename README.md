@@ -2,7 +2,7 @@
 
 **Bring your ESPHome plugs, lights and sensors into Indigo, found by themselves and talked to directly over your home network.**
 
-**Version:** 0.10.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2025.2 or later
+**Version:** 0.11.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2025.2 or later
 
 **[Read the full guide](https://highsteads.github.io/ESPHomeBridge/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -15,6 +15,9 @@
 - **Finds your devices by itself.** Each ESPHome device announces itself on the network, and the plugin makes an Indigo device for it within seconds.
 - **Makes one Indigo device for each ESPHome device,** of the right kind — a switch, light, fan, blind, thermostat, lock or sensor — so Indigo's usual controls work on it.
 - **Brings every reading in as part of that device,** so a smart plug that measures power is one Indigo device showing its power, voltage, current and energy.
+- **Gives every further control a device of its own,** so each relay on a four-relay board is a switch in Indigo, grouped with the first, as are valves, sirens, alarm panels and media players.
+- **Runs the actions written into a device's own configuration,** with their arguments, and turns its event entities and `homeassistant.event` calls into Indigo triggers.
+- **Can copy a device's own log into the Event Log,** at the level you choose, one device at a time.
 - **Shows changes within a second or two,** because each device sends its readings to Indigo as they change.
 - **Sets numbers, picks options and presses buttons** on a device, from Indigo actions.
 - **Loads new firmware onto a device** from the Plugins menu.
@@ -36,7 +39,11 @@ Any device running ESPHome that is on the same home network as the Mac that runs
 | **ESPHome Sensor Node** | A device with readings and nothing to control, such as a power-monitoring plug with no relay |
 | **ESPHome Node (info-only)** | Anything else |
 
+Each further switch, light, fan, blind, thermostat, lock, valve, siren, alarm panel or media player on a device gets an entity device of its own (ten kinds, so eighteen device types in all). Text, date, time, event and update entities are shown as states, with actions to set them.
+
 I have tested switches, lights, fans, blinds and sensors on Athom smart plugs and an ESP32 board of my own. Colour lights, thermostats and locks are in the plugin but untested on real hardware, so reports are welcome.
+
+**Built from the documents, not yet proven:** the entity devices for a second control, valves, sirens, alarm panels, media players, text, date, time, event and update entities, node actions, the two new triggers and log forwarding. They follow the ESPHome native API as its own Python library describes it, and the plugin logs a line asking for a report when it first makes one of these devices.
 
 ## Installing
 
@@ -54,11 +61,11 @@ The [full guide](https://highsteads.github.io/ESPHomeBridge/) goes through each 
 
 ## What's new
 
+**v0.11.0** — Every control on a device now reaches Indigo. Each further relay, light, fan, blind, thermostat or lock gets a device of its own, grouped with the first, and valves, sirens, alarm panels and media players are new. New actions run a device's own YAML actions with arguments, control any entity on it, set text, date and time entities, install an update, sound a siren, arm an alarm panel and drive a media player. Two new triggers fire on a device's event entities and on its `homeassistant.event` and `homeassistant.action` calls, and a device's own log can be copied into the Event Log. All of this is built from the documents and not yet proven on real hardware.
+
 **v0.10.1** — A device your router moves to a new address is found there straight away instead of being tried at the old one for ever. A device that does not use encryption no longer sends the plugin round in circles when a default key is set. Thermostats show their action and preset as words, and get the right setpoints. Disabling a device's Indigo device now closes its connection, and enabling it reconnects. A device that is switched off is tried once an hour without filling the log.
 
 **v0.10.0** — **Connected** and **Status** now tell the truth when **Auto-create Indigo devices on discovery** is unticked, and are put right each time the plugin starts. **Toggle** works on a blind, **Send Status Request** works on switches, lights, fans, blinds and locks, changing a light's white temperature no longer turns it black, and each light now gets the colour and white-temperature controls it can really use.
-
-**v0.9.0** — Voltage readings are only recorded when the mains actually moves. The new setting **Ignore voltage changes smaller than (V)** is 0.5 to start with, so the constant wobble of a few hundredths of a volt no longer adds a row to SQL Logger's history every few seconds, while a real rise or fall, or a slow drift that adds up to half a volt, is still recorded. Set it to 0 to record every reading.
 
 Every version is listed in the [version history](https://highsteads.github.io/ESPHomeBridge/changelog.html).
 

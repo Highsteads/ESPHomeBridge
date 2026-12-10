@@ -4,9 +4,22 @@
 # Description: Indigo bridge for ESPHome devices via the Native API (port 6053).
 #              Auto-discovers via mDNS, connects per device via aioesphomeapi,
 #              maps each ESPHome entity to a native Indigo device.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.8.5-0.10.1)
-# Date:        05-10-2026
-# Version:     0.10.1
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.8.5-0.11.0)
+# Date:        10-12-2026
+# Version:     0.11.0
+#
+# v0.11.0 (10-12-2026): EVERY ENTITY, NODE ACTIONS, EVENTS AND LOGS. Every further
+# control on a node (a second relay, a second light, a cover, a valve, a siren, an
+# alarm panel, a media player...) gets an Indigo device of its own, grouped with the
+# node device, so a four-relay board has four switches you can use anywhere. Ten more
+# entity kinds are read (valve, siren, alarm panel, media player, text, event, update,
+# date, time, date-time). New actions: Run Node Action (the node's own API actions,
+# with arguments), Control an Entity, Set Text, Set Date or Time, Install Firmware
+# Update, Stop, Sound Siren, Alarm Panel Command and Media Player Command. New
+# triggers: Node Event Received (event entities) and Node Sent a Call (the node's
+# homeassistant.event and homeassistant.action calls). A node's own log can be
+# forwarded to the event log, per device, at a chosen level. Everything new is built
+# from aioesphomeapi's model and not yet proven on hardware.
 #
 # v0.10.1 (05-10-2026): AUDIT FIXES. A node that moves address (DHCP) is re-learnt:
 # mDNS Updated is handled as well as Added, and the connect loop reads the discovery
@@ -153,7 +166,7 @@ except ImportError:
 # ============================================================
 
 PLUGIN_ID      = "com.clives.indigoplugin.esphomebridge"
-PLUGIN_VERSION = "0.10.1"
+PLUGIN_VERSION = "0.11.0"
 
 DEVICE_FOLDER_NAME = "ESPHome"
 
@@ -448,6 +461,8 @@ def is_valid_state_id(key):
 DECLARED_STATE_IDS = {
     "connected", "status", "lastSeen", "colorTemp", "oscillating", "direction",
     "currentOperation", "action", "preset", "lockState",
+    # v0.11.0: written on every node device when the node sends a call
+    "lastNodeCall", "lastNodeCallData",
 }
 
 RESERVED_NATIVE_STATE_IDS = {
@@ -537,6 +552,414 @@ def pick_headline_sensor(entities):
 
 
 # ============================================================
+# v0.11.0: entity kinds, entity devices, node actions, logs
+# ============================================================
+
+# (aioesphomeapi Info class name, kind) in isinstance order. The first twelve
+# are the kinds read since 0.4.0. The rest were added in 0.11.0 and are mapped
+# in a second pass, after the original twelve, so an existing node keeps every
+# state ID it already had even when a new-kind entity shares a name with an old
+# one. Classes are looked up by name so an older aioesphomeapi that lacks one
+# simply skips that kind.
+ENTITY_KINDS_ORIGINAL = (
+    ("LockInfo",         "lock"),
+    ("ClimateInfo",      "climate"),
+    ("SwitchInfo",       "switch"),
+    ("LightInfo",        "light"),
+    ("FanInfo",          "fan"),
+    ("CoverInfo",        "cover"),
+    ("SensorInfo",       "sensor"),
+    ("TextSensorInfo",   "text"),
+    ("BinarySensorInfo", "binary"),
+    ("NumberInfo",       "number"),
+    ("SelectInfo",       "select"),
+    ("ButtonInfo",       "button"),
+)
+ENTITY_KINDS_ADDED = (
+    ("ValveInfo",             "valve"),
+    ("SirenInfo",             "siren"),
+    ("AlarmControlPanelInfo", "alarm"),
+    ("MediaPlayerInfo",       "media"),
+    ("TextInfo",              "textinput"),
+    ("EventInfo",             "event"),
+    ("UpdateInfo",            "update"),
+    ("DateInfo",              "date"),
+    ("TimeInfo",              "time"),
+    ("DateTimeInfo",          "datetime"),
+)
+
+_ADDED_KIND_NAMES = frozenset(k for _, k in ENTITY_KINDS_ADDED)
+
+# A kind that writes more than one state on the node device claims these
+# suffixed IDs too, at the same time as its own, so a later entity whose name
+# happens to end the same way cannot overwrite them.
+STATE_SUFFIXES = {
+    "light":  ("Level",),
+    "fan":    ("Level",),
+    "cover":  ("Level",),
+    "valve":  ("Level",),
+    "media":  ("Volume",),
+    "update": ("Available",),
+}
+
+# Kinds that can be controlled, and the Indigo device type a further entity of
+# that kind gets of its own. The node's primary entity is controlled through the
+# node device itself and never gets a second device.
+ENTITY_DEVICE_TYPE_FOR_KIND = {
+    "switch":  "esphomeEntitySwitch",
+    "light":   "esphomeEntityLight",
+    "fan":     "esphomeEntityFan",
+    "cover":   "esphomeEntityCover",
+    "lock":    "esphomeEntityLock",
+    "climate": "esphomeEntityClimate",
+    "valve":   "esphomeEntityValve",
+    "siren":   "esphomeEntitySiren",
+    "alarm":   "esphomeEntityAlarmPanel",
+    "media":   "esphomeEntityMediaPlayer",
+}
+ENTITY_DEVICE_TYPES = frozenset(ENTITY_DEVICE_TYPE_FOR_KIND.values())
+
+# Kind of entity behind each of our device types (node and entity devices).
+KIND_FOR_DEVICE_TYPE = {
+    "esphomeSwitch":  "switch",
+    "esphomeLight":   "light",
+    "esphomeFan":     "fan",
+    "esphomeCover":   "cover",
+    "esphomeLock":    "lock",
+    "esphomeClimate": "climate",
+}
+KIND_FOR_DEVICE_TYPE.update({t: k for k, t in ENTITY_DEVICE_TYPE_FOR_KIND.items()})
+
+# Entity device types not yet seen working on real hardware. Creating one logs a
+# line asking for a report (the "Plugin scope" rule, 07-Dec-2026).
+UNPROVEN_ENTITY_DEVICE_TYPES = ENTITY_DEVICE_TYPES
+
+# Kinds the Control an Entity action can drive.
+CONTROLLABLE_KINDS = frozenset(ENTITY_DEVICE_TYPE_FOR_KIND) - {"climate", "alarm"}
+
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+# ESPHome log levels (aioesphomeapi LogLevel values), kept here so the helpers
+# work where aioesphomeapi is stubbed; a test pins them to the library.
+ESP_LOG_ERROR   = 1
+ESP_LOG_WARN    = 2
+ESP_LOG_INFO    = 3
+ESP_LOG_CONFIG  = 4
+ESP_LOG_DEBUG   = 5
+
+# The per-device "Forward this node's log" level menu -> the ESPHome level asked for.
+NODE_LOG_LEVELS = {
+    "error":   ESP_LOG_ERROR,
+    "warning": ESP_LOG_WARN,
+    "info":    ESP_LOG_CONFIG,     # INFO plus the CONFIG lines a node prints at boot
+    "debug":   ESP_LOG_DEBUG,
+}
+DEFAULT_NODE_LOG_LEVEL = "warning"
+NODE_LOG_MAX_CHARS     = 500
+
+
+def node_log_level(value):
+    """The ESPHome log level to subscribe at, from the device's menu value."""
+    return NODE_LOG_LEVELS.get(str(value or "").strip().lower(),
+                               NODE_LOG_LEVELS[DEFAULT_NODE_LOG_LEVEL])
+
+
+def node_log_line(raw):
+    """A node's log message as plain text: bytes decoded, colour codes removed,
+    trailing whitespace dropped and the length capped. "" if nothing is left."""
+    if isinstance(raw, (bytes, bytearray)):
+        text = bytes(raw).decode("utf-8", errors="replace")
+    else:
+        text = str(raw if raw is not None else "")
+    text = _ANSI_ESCAPE.sub("", text).strip()
+    if len(text) > NODE_LOG_MAX_CHARS:
+        text = text[:NODE_LOG_MAX_CHARS] + "..."
+    return text
+
+
+def indigo_level_for_node_log(esp_level):
+    """Python logging level for a forwarded node line: the node's errors and
+    warnings keep their weight, everything else is Info."""
+    try:
+        lvl = int(esp_level)
+    except (TypeError, ValueError):
+        return logging.INFO
+    if lvl == ESP_LOG_ERROR:
+        return logging.ERROR
+    if lvl == ESP_LOG_WARN:
+        return logging.WARNING
+    return logging.INFO
+
+
+def update_status_text(state):
+    """Plain-English summary of an ESPHome update entity's state."""
+    current = str(getattr(state, "current_version", "") or "")
+    latest  = str(getattr(state, "latest_version", "") or "")
+    if getattr(state, "in_progress", False):
+        progress = getattr(state, "progress", None)
+        if getattr(state, "has_progress", False) and progress is not None:
+            try:
+                return f"Installing, {int(round(float(progress)))}% done"
+            except (TypeError, ValueError):
+                pass
+        return "Installing"
+    if latest and current and latest != current:
+        return f"Version {latest} is available (running {current})"
+    if current:
+        return f"Up to date ({current})"
+    return "Unknown"
+
+
+def update_is_available(state):
+    current = str(getattr(state, "current_version", "") or "")
+    latest  = str(getattr(state, "latest_version", "") or "")
+    return bool(latest and current and latest != current)
+
+
+def date_text(state):
+    try:
+        return f"{int(state.year):04d}-{int(state.month):02d}-{int(state.day):02d}"
+    except (TypeError, ValueError, AttributeError):
+        return ""
+
+
+def time_text(state):
+    try:
+        return f"{int(state.hour):02d}:{int(state.minute):02d}:{int(state.second):02d}"
+    except (TypeError, ValueError, AttributeError):
+        return ""
+
+
+def datetime_text(state):
+    """An ESPHome date-time (seconds since 1970, UTC) as local 'YYYY-MM-DD HH:MM:SS'."""
+    try:
+        epoch = int(state.epoch_seconds)
+    except (TypeError, ValueError, AttributeError):
+        return ""
+    try:
+        return datetime.fromtimestamp(epoch).strftime("%Y-%m-%d %H:%M:%S")
+    except (OverflowError, OSError, ValueError):
+        return ""
+
+
+def parse_entity_date_time(kind, text):
+    """Parse the Set Date or Time action's value for a date, time or datetime
+    entity. Returns the keyword arguments for the matching aioesphomeapi command,
+    or raises ValueError with a sentence that says what was expected."""
+    text = (text or "").strip()
+    if kind == "date":
+        try:
+            d = datetime.strptime(text, "%Y-%m-%d")
+        except ValueError:
+            raise ValueError("Enter a date as YYYY-MM-DD, for example 2026-12-25.") from None
+        return {"year": d.year, "month": d.month, "day": d.day}
+    if kind == "time":
+        for fmt in ("%H:%M:%S", "%H:%M"):
+            try:
+                t = datetime.strptime(text, fmt)
+                return {"hour": t.hour, "minute": t.minute, "second": t.second}
+            except ValueError:
+                continue
+        raise ValueError("Enter a time as HH:MM or HH:MM:SS, for example 07:30.")
+    if kind == "datetime":
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+            try:
+                dt = datetime.strptime(text, fmt)
+                # Local wall-clock time, as the user typed it; ESPHome wants UTC seconds.
+                return {"epoch_seconds": int(dt.timestamp())}
+            except ValueError:
+                continue
+        raise ValueError("Enter a date and time as YYYY-MM-DD HH:MM, for example 2026-12-25 07:30.")
+    raise ValueError(f"'{kind}' is not a date, time or date-time entity.")
+
+
+# aioesphomeapi UserServiceArgType values, by name (pinned to the library by a test).
+_ARG_TYPE_NAMES = {
+    0: "bool", 1: "int", 2: "float", 3: "string",
+    4: "bool[]", 5: "int[]", 6: "float[]", 7: "string[]",
+}
+
+
+def node_action_arg_type(arg_type):
+    """'int', 'string[]' and so on, from an aioesphomeapi UserServiceArgType."""
+    name = getattr(arg_type, "name", None)
+    if isinstance(name, str) and name:
+        base = name.lower().replace("_array", "[]")
+        return base
+    try:
+        return _ARG_TYPE_NAMES.get(int(arg_type), "string")
+    except (TypeError, ValueError):
+        return str(arg_type or "string").lower()
+
+
+def _coerce_scalar(type_name, text, arg_name):
+    text = text.strip()
+    if type_name == "bool":
+        low = text.lower()
+        if low in ("true", "yes", "on", "1"):
+            return True
+        if low in ("false", "no", "off", "0"):
+            return False
+        raise ValueError(f"'{arg_name}' must be true or false, not '{text}'.")
+    if type_name == "int":
+        try:
+            return int(text)
+        except ValueError:
+            raise ValueError(f"'{arg_name}' must be a whole number, not '{text}'.") from None
+    if type_name == "float":
+        try:
+            v = float(text)
+        except ValueError:
+            raise ValueError(f"'{arg_name}' must be a number, not '{text}'.") from None
+        if not math.isfinite(v):
+            raise ValueError(f"'{arg_name}' must be a finite number, not '{text}'.")
+        return v
+    return text
+
+
+def parse_node_action_args(text, arg_specs, check_types=True):
+    """Parse the Run Node Action argument line against the action's arguments.
+
+    text is 'name=value; other=value'. An array argument takes comma-separated
+    values. arg_specs is [{"name": ..., "type": "int" | "string[]" | ...}].
+    Returns (values, errors): values is a dict ready for execute_service, errors a
+    list of sentences. With check_types False (a value still holds an Indigo
+    %%...%% substitution) only the names are checked.
+    """
+    values, errors, given = {}, [], {}
+    for part in (text or "").split(";"):
+        if not part.strip():
+            continue
+        if "=" not in part:
+            errors.append(f"'{part.strip()}' needs the form name=value.")
+            continue
+        name, _, value = part.partition("=")
+        given[name.strip()] = value
+    known = {a.get("name") for a in arg_specs}
+    for name in given:
+        if name not in known:
+            errors.append(f"The action takes no argument called '{name}'.")
+    for spec in arg_specs:
+        name = spec.get("name", "")
+        type_name = spec.get("type", "string")
+        if name not in given:
+            errors.append(f"The action needs a value for '{name}'.")
+            continue
+        raw = given[name]
+        if not check_types:
+            values[name] = raw.strip()
+            continue
+        try:
+            if type_name.endswith("[]"):
+                base = type_name[:-2]
+                items = [i for i in raw.split(",") if i.strip() != ""]
+                values[name] = [_coerce_scalar(base, i, name) for i in items]
+            else:
+                values[name] = _coerce_scalar(type_name, raw, name)
+        except ValueError as exc:
+            errors.append(str(exc))
+    return values, errors
+
+
+def entity_command(kind, key, op, props=None):
+    """The aioesphomeapi call that carries out `op` on one entity.
+
+    op is "on", "off", "stop", or ("level", 0-100). For a cover or valve "on"
+    means open and "off" closed; for a media player "on" plays and "off"
+    pauses (or stops, where the player cannot pause). props are the entity's
+    capabilities (supportsPosition, supportsStop, supportsPause, speedLevels).
+    Returns (method name, kwargs), or None when the op does not apply.
+    """
+    props = props or {}
+    key = int(key)
+    level = None
+    if isinstance(op, tuple) and len(op) == 2 and op[0] == "level":
+        try:
+            level = max(0, min(100, int(round(float(op[1])))))
+        except (TypeError, ValueError):
+            return None
+        op = "level"
+    if kind == "switch":
+        if op in ("on", "off"):
+            return "switch_command", {"key": key, "state": op == "on"}
+        return None
+    if kind == "siren":
+        if op in ("on", "off"):
+            return "siren_command", {"key": key, "state": op == "on"}
+        return None
+    if kind == "light":
+        if op == "on":
+            return "light_command", {"key": key, "state": True}
+        if op == "off":
+            # Brightness goes with the off, as on the node device: some light
+            # types drop a bare state=False.
+            return "light_command", {"key": key, "state": False, "brightness": 0.0}
+        if op == "level":
+            return "light_command", {"key": key, "state": level > 0, "brightness": level / 100.0}
+        return None
+    if kind == "fan":
+        if op in ("on", "off"):
+            return "fan_command", {"key": key, "state": op == "on"}
+        if op == "level":
+            kwargs = {"key": key, "state": level > 0}
+            try:
+                speeds = int(props.get("speedLevels") or 0)
+            except (TypeError, ValueError):
+                speeds = 0
+            if speeds > 0 and level > 0:
+                kwargs["speed_level"] = max(1, min(speeds, int(round(level * speeds / 100))))
+            return "fan_command", kwargs
+        return None
+    if kind in ("cover", "valve"):
+        method = "cover_command" if kind == "cover" else "valve_command"
+        if op == "on":
+            return method, {"key": key, "position": 1.0}
+        if op == "off":
+            return method, {"key": key, "position": 0.0}
+        if op == "stop":
+            if not as_bool(props.get("supportsStop", True), True):
+                return None
+            return method, {"key": key, "stop": True}
+        if op == "level":
+            if kind == "valve" and not as_bool(props.get("supportsPosition", False)) \
+               and level not in (0, 100):
+                return None
+            return method, {"key": key, "position": level / 100.0}
+        return None
+    if kind == "lock":
+        from aioesphomeapi import LockCommand
+        if op == "on":
+            return "lock_command", {"key": key, "command": LockCommand.LOCK}
+        if op == "off":
+            return "lock_command", {"key": key, "command": LockCommand.UNLOCK}
+        return None
+    if kind == "media":
+        from aioesphomeapi import MediaPlayerCommand
+        if op == "on":
+            return "media_player_command", {"key": key, "command": MediaPlayerCommand.PLAY}
+        if op == "off":
+            cmd = MediaPlayerCommand.PAUSE if as_bool(props.get("supportsPause", False)) \
+                else MediaPlayerCommand.STOP
+            return "media_player_command", {"key": key, "command": cmd}
+        if op == "stop":
+            return "media_player_command", {"key": key, "command": MediaPlayerCommand.STOP}
+        if op == "level":
+            return "media_player_command", {"key": key, "volume": level / 100.0}
+        return None
+    return None
+
+
+def entity_kind(entity, kinds=None):
+    """The kind string for an aioesphomeapi EntityInfo, or None."""
+    import aioesphomeapi as _api
+    for cls_name, kind in (kinds or (ENTITY_KINDS_ORIGINAL + ENTITY_KINDS_ADDED)):
+        cls = getattr(_api, cls_name, None)
+        if cls is not None and isinstance(entity, cls):
+            return kind
+    return None
+
+
+# ============================================================
 # Plugin
 # ============================================================
 
@@ -565,6 +988,11 @@ class Plugin(indigo.PluginBase):
         # Event triggers
         self.event_triggers = {}
 
+        # v0.11.0: (mac, entity key) -> Indigo device id of an entity device,
+        # and the nodes whose deleted entity devices should be made again.
+        self.entity_devs = {}
+        self._remake_entity_devices = set()
+
         # asyncio loop + thread (set in startup)
         self.async_loop = None
         self.async_thread = None
@@ -590,6 +1018,7 @@ class Plugin(indigo.PluginBase):
 
         # Config
         self.auto_create_nodes = as_bool(pluginPrefs.get("autoCreateDevices", True), True)
+        self.create_entity_devices = as_bool(pluginPrefs.get("createEntityDevices", True), True)
         self.voltage_deadband  = parse_deadband(pluginPrefs.get("voltageDeadband", DEFAULT_VOLTAGE_DEADBAND))
         self.default_encryption_key = self._resolve_default_key(pluginPrefs)
 
@@ -799,21 +1228,27 @@ class Plugin(indigo.PluginBase):
             out = "x" + out
         return out
 
-    def _allocate_state_id(self, base, used_ids, needs_level=False):
+    def _allocate_state_id(self, base, used_ids, needs_level=False, suffixes=None):
         """Pick a free state ID for an entity.
 
         Reserved native names get a sensible substitute first (a "Battery Level"
         sensor becomes `battery`, never the reserved `batteryLevel`), then any
-        remaining clash is settled with a numeric suffix.
+        remaining clash is settled with a numeric suffix. `suffixes` are the
+        extra IDs the entity writes beside its own ("Level", "Volume"...), which
+        must be free too; needs_level=True is the old spelling of ("Level",).
         """
+        suffixes = tuple(suffixes or ()) + (("Level",) if needs_level and "Level" not in (suffixes or ()) else ())
+
+        def _clashes(cid):
+            return cid in used_ids or any(cid + sfx in used_ids for sfx in suffixes)
+
         candidate = base
         if candidate in RESERVED_NATIVE_STATE_IDS:
             remapped = RESERVED_STATE_ID_REMAP.get(candidate)
-            if remapped and remapped not in used_ids and \
-               not (needs_level and remapped + "Level" in used_ids):
+            if remapped and not _clashes(remapped):
                 return remapped
         n = 2
-        while candidate in used_ids or (needs_level and candidate + "Level" in used_ids):
+        while _clashes(candidate):
             candidate = f"{base}{n}"
             n += 1
         return candidate
@@ -879,35 +1314,17 @@ class Plugin(indigo.PluginBase):
     def _build_entity_key_map(self, entities, primary_entity):
         """Build the entityKeyMap (stored in pluginProps as JSON).
 
-        Maps state_id -> {key, kind, name, unit, options} where:
-          - key: ESPHome entity key (int)
-          - kind: sensor|text|binary|number|select|button|light|switch|fan|cover
-          - name: display name from ESPHome
-          - unit: unit_of_measurement if applicable
-          - options: select-option list (csv) if kind==select
+        Maps state_id -> {key, kind, name, unit, ...} where kind is one of the
+        kinds in ENTITY_KINDS_ORIGINAL and ENTITY_KINDS_ADDED. Extra fields:
+        options (select), min/max/step (number), eventTypes (event), tones
+        (siren), requiresCode (alarm), supportsStop (cover, valve).
 
         The PRIMARY entity is also included so action callbacks can find
         its key under a known state_id (`primary`).
+
+        The original twelve kinds are mapped first and the 0.11.0 kinds after
+        them, so an existing node keeps the state IDs it already had.
         """
-        from aioesphomeapi import (
-            SensorInfo, TextSensorInfo, BinarySensorInfo,
-            NumberInfo, SelectInfo, ButtonInfo, LightInfo, SwitchInfo,
-            FanInfo, CoverInfo, LockInfo, ClimateInfo,
-        )
-        kind_for = [
-            (LockInfo,         "lock"),
-            (ClimateInfo,      "climate"),
-            (SwitchInfo,       "switch"),
-            (LightInfo,        "light"),
-            (FanInfo,          "fan"),
-            (CoverInfo,        "cover"),
-            (SensorInfo,       "sensor"),
-            (TextSensorInfo,   "text"),
-            (BinarySensorInfo, "binary"),
-            (NumberInfo,       "number"),
-            (SelectInfo,       "select"),
-            (ButtonInfo,       "button"),
-        ]
         primary_key = getattr(primary_entity, "key", None) if primary_entity else None
         out = {}
         # Seed the taken set with everything a dynamic state must not shadow:
@@ -916,52 +1333,57 @@ class Plugin(indigo.PluginBase):
         used_ids = set(DECLARED_STATE_IDS) | set(RESERVED_NATIVE_STATE_IDS)
         # The primary entity gets state_id="primary" — actions look it up here.
         if primary_entity is not None:
-            kind = "node"
-            for cls, k in kind_for:
-                if isinstance(primary_entity, cls):
-                    kind = k
-                    break
             out["primary"] = {
                 "key":  int(primary_entity.key),
-                "kind": kind,
+                "kind": entity_kind(primary_entity, ENTITY_KINDS_ORIGINAL) or "node",
                 "name": primary_entity.name or primary_entity.object_id or "",
                 "unit": getattr(primary_entity, "unit_of_measurement", "") or "",
             }
             used_ids.add("primary")
-        for e in entities:
-            if primary_key is not None and getattr(e, "key", None) == primary_key:
-                continue
-            kind = None
-            for cls, k in kind_for:
-                if isinstance(e, cls):
-                    kind = k
-                    break
-            if kind is None:
-                continue
-            base = self._to_state_id(e.name or e.object_id or "")
-            if not base:
-                continue
-            # A secondary light / fan / cover also claims "<id>Level", so that
-            # name has to be taken at the same time or a later "Foo Level"
-            # sensor would quietly overwrite it.
-            needs_level = kind in ("light", "fan", "cover")
-            state_id = self._allocate_state_id(base, used_ids, needs_level)
-            used_ids.add(state_id)
-            if needs_level:
-                used_ids.add(state_id + "Level")
-            info = {
-                "key":  int(e.key),
-                "kind": kind,
-                "name": e.name or e.object_id or "",
-                "unit": getattr(e, "unit_of_measurement", "") or "",
-            }
-            if kind == "select":
-                info["options"] = list(getattr(e, "options", []) or [])
-            if kind == "number":
-                info["min"]  = float(getattr(e, "min_value", 0) or 0)
-                info["max"]  = float(getattr(e, "max_value", 0) or 0)
-                info["step"] = float(getattr(e, "step",      1) or 1)
-            out[state_id] = info
+        for kinds in (ENTITY_KINDS_ORIGINAL, ENTITY_KINDS_ADDED):
+            for e in entities:
+                if primary_key is not None and getattr(e, "key", None) == primary_key:
+                    continue
+                kind = entity_kind(e, kinds)
+                if kind is None:
+                    continue
+                base = self._to_state_id(e.name or e.object_id or "")
+                if not base:
+                    continue
+                suffixes = STATE_SUFFIXES.get(kind, ())
+                state_id = self._allocate_state_id(base, used_ids, suffixes=suffixes)
+                used_ids.add(state_id)
+                for sfx in suffixes:
+                    used_ids.add(state_id + sfx)
+                info = {
+                    "key":  int(e.key),
+                    "kind": kind,
+                    "name": e.name or e.object_id or "",
+                    "unit": getattr(e, "unit_of_measurement", "") or "",
+                }
+                if kind == "select":
+                    info["options"] = list(getattr(e, "options", []) or [])
+                elif kind == "number":
+                    info["min"]  = float(getattr(e, "min_value", 0) or 0)
+                    info["max"]  = float(getattr(e, "max_value", 0) or 0)
+                    info["step"] = float(getattr(e, "step",      1) or 1)
+                elif kind == "event":
+                    info["eventTypes"] = [str(t) for t in (getattr(e, "event_types", []) or [])]
+                elif kind == "siren":
+                    info["tones"] = [str(t) for t in (getattr(e, "tones", []) or [])]
+                elif kind == "alarm":
+                    info["requiresCode"] = bool(getattr(e, "requires_code", False))
+                elif kind in ("cover", "valve"):
+                    info["supportsStop"] = bool(getattr(e, "supports_stop", False))
+                    info["supportsPosition"] = bool(getattr(e, "supports_position", False))
+                elif kind == "fan":
+                    info["speedLevels"] = str(getattr(e, "supported_speed_count", 0) or 0)
+                elif kind == "media":
+                    info["supportsPause"] = bool(getattr(e, "supports_pause", False))
+                elif kind == "textinput":
+                    info["min"] = int(getattr(e, "min_length", 0) or 0)
+                    info["max"] = int(getattr(e, "max_length", 255) or 255)
+                out[state_id] = info
         return out
 
     # Node-info states that the plugin populates itself from mDNS /
@@ -1000,14 +1422,29 @@ class Plugin(indigo.PluginBase):
                 state_list.append(self.getDeviceStateDictForStringType(sid, label, label))
             elif kind == "binary":
                 state_list.append(self.getDeviceStateDictForBoolOnOffType(sid, label, label))
-            elif kind in ("switch", "light", "fan", "cover", "lock"):
-                # Secondary control entities: expose as on/off plus a brightness
-                # state for light/fan/cover. For now just a bool — full
-                # secondary-control devices are a future enhancement.
+            elif kind in ("switch", "light", "fan", "cover", "lock", "valve", "siren"):
+                # Secondary control entities show here as on/off (plus a level for
+                # light/fan/cover/valve). Since 0.11.0 each one also gets an Indigo
+                # device of its own, which is where it is controlled.
                 state_list.append(self.getDeviceStateDictForBoolOnOffType(sid, label, label))
-                if kind in ("light", "fan", "cover"):
+                if "Level" in STATE_SUFFIXES.get(kind, ()):
                     state_list.append(self.getDeviceStateDictForNumberType(
                         sid + "Level", label + " Level", label + " Level"))
+            elif kind in ("textinput", "event", "date", "time", "datetime", "alarm"):
+                state_list.append(self.getDeviceStateDictForStringType(sid, label, label))
+            elif kind == "media":
+                state_list.append(self.getDeviceStateDictForStringType(sid, label, label))
+                state_list.append(self.getDeviceStateDictForNumberType(
+                    sid + "Volume", label + " Volume", label + " Volume"))
+            elif kind == "update":
+                state_list.append(self.getDeviceStateDictForStringType(sid, label, label))
+                state_list.append(self.getDeviceStateDictForBoolOnOffType(
+                    sid + "Available", label + " Available", label + " Available"))
+        # v0.11.0: what the node last asked of the controller (homeassistant.event
+        # / homeassistant.action), so a Node Sent a Call trigger can read it.
+        for sid, label in (("lastNodeCall", "Last Node Call"),
+                           ("lastNodeCallData", "Last Node Call Data")):
+            state_list.append(self.getDeviceStateDictForStringType(sid, label, label))
         return state_list
 
     def shutdown(self):
@@ -1520,6 +1957,10 @@ class Plugin(indigo.PluginBase):
                 entities, services = await client.list_entities_services()
                 self.connections[mac]["info"]     = device_info
                 self.connections[mac]["entities"] = {e.key: e for e in entities}
+                self.connections[mac]["services"] = {
+                    getattr(svc, "name", ""): svc for svc in (services or [])
+                    if getattr(svc, "name", "")
+                }
 
                 self.logger.info(
                     f"{mac} ({device_info.name}): {len(entities)} entities, "
@@ -1531,12 +1972,16 @@ class Plugin(indigo.PluginBase):
                 # stores the entityKeyMap so state writes can be routed
                 # by entity_key. No per-entity device creation any more.
                 if self.auto_create_nodes:
-                    self._ensure_node_device(mac, device_info, entities)
+                    node_dev = self._ensure_node_device(mac, device_info, entities)
+                    if node_dev is not None and self.create_entity_devices:
+                        self._ensure_entity_devices(mac, node_dev, entities)
                 else:
                     # _ensure_node_device is what marks the device Online, so
                     # with auto-create off a device the user made by hand sat
                     # at its old Connected/Status for as long as it was up.
                     self._update_node_status(mac, connected=True, status="Online")
+                self._store_node_actions(mac, services)
+                self._set_entity_devices_connected(mac, True)
                 self._fire_event("deviceOnline", mac)
 
                 # subscribe_states is SYNCHRONOUS in aioesphomeapi (takes a
@@ -1544,6 +1989,12 @@ class Plugin(indigo.PluginBase):
                 def _state_callback(state):
                     self._on_entity_state(mac, state)
                 unsubscribe = client.subscribe_states(_state_callback)
+
+                # v0.11.0: the node's homeassistant.event / .action calls, and
+                # its log if the device asks for it. Neither may stop the
+                # connection coming up.
+                self._subscribe_node_calls(mac, client)
+                self._apply_log_subscription(mac)
 
                 backoff    = RECONNECT_BACKOFF_INITIAL
                 failures   = 0
@@ -1662,12 +2113,15 @@ class Plugin(indigo.PluginBase):
                         unsubscribe()
                     except Exception:
                         pass
+                self._drop_log_subscription(mac)
                 try:
                     await client.disconnect()
                 except Exception:
                     pass
 
             # --- the connection is down; decide whether to try again ---
+            # Whatever happens next, the node's entity devices are offline now.
+            self._set_entity_devices_connected(mac, False)
             if self._is_ignored(mac):
                 # Added to the ignore list while this task was running.
                 self.logger.info(f"{mac}: on the ignore list — stopping connection attempts")
@@ -1738,43 +2192,66 @@ class Plugin(indigo.PluginBase):
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, RECONNECT_BACKOFF_MAX)
 
-    def _on_entity_state(self, mac, state):
+    def _on_entity_state(self, mac, state, replay=False):
         """v0.4.0: state updates land on the SINGLE node device for this
         MAC. Look up which state_id this entity_key maps to via the
         device's entityKeyMap, then route the write either to native
         states (if this is the primary entity) or to the corresponding
-        custom state."""
+        custom state.
+
+        v0.11.0: a further control that has an Indigo device of its own gets
+        the update there too, and an event entity's event fires the Node Event
+        Received triggers. An event is never cached, so a Status Request
+        (replay=True) cannot fire a trigger a second time.
+        """
         key = getattr(state, "key", None)
         if key is None:
             return
+        is_event = self._is_event_state(state)
         conn = self.connections.get(mac)
-        if conn is not None:
+        if conn is not None and not is_event:
             conn.setdefault("states", {})[key] = state
         dev = self._find_node_device(mac)
-        if dev is None:
-            return
+        if dev is not None:
+            try:
+                em = json.loads(dev.pluginProps.get("entityKeyMap", "") or "{}")
+            except Exception:
+                em = {}
+            # Find which state_id this entity belongs to (key -> state_id)
+            state_id = None
+            info = None
+            for sid, einfo in em.items():
+                try:
+                    if int(einfo.get("key", -1)) == int(key):
+                        state_id = sid
+                        info = einfo
+                        break
+                except (TypeError, ValueError):
+                    continue
+            # An entity not in the map was added after the device was last
+            # updated; the map is rebuilt on the next connect.
+            if state_id is not None:
+                try:
+                    self._apply_v040_state(dev, state, state_id, info)
+                    dev.updateStateOnServer("lastSeen", datetime.now().isoformat(timespec="seconds"))
+                except Exception:
+                    self.logger.exception(f"Failed to apply state to {dev.name} ({state_id})")
+                if is_event and not replay:
+                    self._fire_node_event(dev, state_id, str(getattr(state, "event_type", "") or ""))
+        edev = self._find_entity_device(mac, key)
+        if edev is not None:
+            try:
+                self._apply_state_to_device(edev, state)
+            except Exception:
+                self.logger.exception(f"Failed to apply state to {edev.name}")
+
+    @staticmethod
+    def _is_event_state(state):
         try:
-            em = json.loads(dev.pluginProps.get("entityKeyMap", "") or "{}")
-        except Exception:
-            return
-        # Find which state_id this entity belongs to (key -> state_id)
-        state_id = None
-        info = None
-        for sid, einfo in em.items():
-            if int(einfo.get("key", -1)) == int(key):
-                state_id = sid
-                info = einfo
-                break
-        if state_id is None:
-            # Entity not in the map — was added after device creation.
-            # A future enhancement could re-run _ensure_node_device to
-            # rebuild the map. For now, drop silently.
-            return
-        try:
-            self._apply_v040_state(dev, state, state_id, info)
-            dev.updateStateOnServer("lastSeen", datetime.now().isoformat(timespec="seconds"))
-        except Exception:
-            self.logger.exception(f"Failed to apply state to {dev.name} ({state_id})")
+            from aioesphomeapi.model import Event
+        except ImportError:
+            return False
+        return isinstance(state, Event)
 
     # ESPHome ClimateMode enum (protobuf int) -> Indigo HvacMode
     # See aioesphomeapi.model.ClimateMode for the ESPHome int values.
@@ -1823,6 +2300,12 @@ class Plugin(indigo.PluginBase):
                 self._apply_sensor_headline(dev, state, info)
                 return
             self._apply_state_to_device(dev, state)
+            return
+
+        # v0.11.0 kinds are routed by the kind recorded in the map.
+        kind = (info or {}).get("kind", "")
+        if kind in _ADDED_KIND_NAMES:
+            self._apply_added_kind_state(dev, state, state_id, kind)
             return
 
         # Secondary entity — write to the dynamic state.
@@ -1905,6 +2388,114 @@ class Plugin(indigo.PluginBase):
                 lock_int = 0
             dev.updateStateOnServer(state_id, lock_int in (1, 4, 5))  # LOCKED-ish
 
+    def _apply_added_kind_state(self, dev, state, state_id, kind):
+        """Write a 0.11.0-kind entity's state to its custom state(s) on the
+        node device. Every value has been checked to be the shape the kind
+        sends; anything else is left alone rather than guessed at."""
+        if getattr(state, "missing_state", False):
+            return
+        if kind == "valve":
+            pos = getattr(state, "position", None)
+            try:
+                pct = int(round(float(pos) * 100)) if pos is not None else None
+            except (TypeError, ValueError):
+                pct = None
+            if pct is None:
+                return
+            dev.updateStatesOnServer([
+                {"key": state_id,           "value": pct > 0},
+                {"key": state_id + "Level", "value": pct},
+            ])
+        elif kind == "siren":
+            dev.updateStateOnServer(state_id, bool(getattr(state, "state", False)))
+        elif kind == "alarm":
+            from aioesphomeapi import AlarmControlPanelState
+            dev.updateStateOnServer(
+                state_id, enum_name(getattr(state, "state", None), AlarmControlPanelState).lower())
+        elif kind == "media":
+            from aioesphomeapi import MediaPlayerState
+            updates = [{"key": state_id, "value": enum_name(
+                getattr(state, "state", None), MediaPlayerState).lower()}]
+            vol = getattr(state, "volume", None)
+            try:
+                if vol is not None and math.isfinite(float(vol)):
+                    updates.append({"key": state_id + "Volume",
+                                    "value": int(round(float(vol) * 100))})
+            except (TypeError, ValueError):
+                pass
+            dev.updateStatesOnServer(updates)
+        elif kind == "textinput":
+            dev.updateStateOnServer(state_id, str(getattr(state, "state", "") or ""))
+        elif kind == "event":
+            dev.updateStateOnServer(state_id, str(getattr(state, "event_type", "") or ""))
+        elif kind == "update":
+            dev.updateStatesOnServer([
+                {"key": state_id,               "value": update_status_text(state)},
+                {"key": state_id + "Available", "value": update_is_available(state)},
+            ])
+        elif kind == "date":
+            text = date_text(state)
+            if text:
+                dev.updateStateOnServer(state_id, text)
+        elif kind == "time":
+            text = time_text(state)
+            if text:
+                dev.updateStateOnServer(state_id, text)
+        elif kind == "datetime":
+            text = datetime_text(state)
+            if text:
+                dev.updateStateOnServer(state_id, text)
+
+    def _apply_added_device_state(self, dev, state, kind):
+        """Native and custom states for a valve, siren, alarm panel or media
+        player entity device."""
+        if kind == "valve":
+            pos = getattr(state, "position", None)
+            try:
+                pct = int(round(float(pos) * 100)) if pos is not None else None
+            except (TypeError, ValueError):
+                pct = None
+            updates = []
+            if pct is not None:
+                updates += [{"key": "onOffState",      "value": pct > 0},
+                            {"key": "brightnessLevel", "value": pct}]
+            op = getattr(state, "current_operation", None)
+            if op is not None:
+                try:
+                    op_label = {0: "idle", 1: "opening", 2: "closing"}.get(int(op), "idle")
+                except (TypeError, ValueError):
+                    op_label = "idle"
+                updates.append({"key": "currentOperation", "value": op_label})
+            if updates:
+                dev.updateStatesOnServer(updates)
+        elif kind == "siren":
+            dev.updateStateOnServer("onOffState", bool(getattr(state, "state", False)))
+        elif kind == "alarm":
+            from aioesphomeapi import AlarmControlPanelState
+            name = enum_name(getattr(state, "state", None), AlarmControlPanelState).lower()
+            dev.updateStatesOnServer([
+                {"key": "alarmState", "value": name},
+                {"key": "armed",      "value": name.startswith("armed")},
+                {"key": "triggered",  "value": name == "triggered"},
+            ])
+        elif kind == "media":
+            from aioesphomeapi import MediaPlayerState
+            name = enum_name(getattr(state, "state", None), MediaPlayerState).lower()
+            updates = [
+                {"key": "onOffState",  "value": name in ("playing", "announcing")},
+                {"key": "playerState", "value": name},
+            ]
+            vol = getattr(state, "volume", None)
+            try:
+                if vol is not None and math.isfinite(float(vol)):
+                    updates.append({"key": "volume", "value": int(round(float(vol) * 100))})
+            except (TypeError, ValueError):
+                pass
+            muted = getattr(state, "muted", None)
+            if muted is not None:
+                updates.append({"key": "muted", "value": bool(muted)})
+            dev.updateStatesOnServer(updates)
+
     def _apply_sensor_headline(self, dev, state, info):
         """Write a sensor node's primary (headline) reading into the native
         Indigo sensorValue, rounded, with the unit shown in the .ui suffix."""
@@ -1947,6 +2538,11 @@ class Plugin(indigo.PluginBase):
             TextSensorState, FanState, CoverState, ClimateState,
             LockEntityState, NumberState, SelectState,
         )
+        # v0.11.0 kinds, which only ever reach an entity device of their own.
+        kind = KIND_FOR_DEVICE_TYPE.get(getattr(dev, "deviceTypeId", ""), "")
+        if kind in ("valve", "siren", "alarm", "media"):
+            self._apply_added_device_state(dev, state, kind)
+            return
         if isinstance(state, SwitchState):
             dev.updateStateOnServer("onOffState", bool(state.state))
         elif isinstance(state, BinarySensorState):
@@ -2147,6 +2743,7 @@ class Plugin(indigo.PluginBase):
 
     def _update_node_status(self, mac, connected, status):
         """Update the esphomeNode device's connection-status states."""
+        self._set_entity_devices_connected(mac, connected)
         node = self._find_node_device(mac)
         if not node:
             return
@@ -2329,30 +2926,35 @@ class Plugin(indigo.PluginBase):
         from aioesphomeapi import (
             LightInfo, FanInfo, CoverInfo, ClimateInfo, LockInfo,
         )
-        if isinstance(primary_entity, LightInfo) and type_id == "esphomeLight":
+        # Node devices and 0.11.0 entity devices share these capability props.
+        kind = KIND_FOR_DEVICE_TYPE.get(type_id, "")
+        if kind in ("valve", "siren", "alarm", "media"):
+            return self._props_for_added_kind(kind, primary_entity)
+        if isinstance(primary_entity, LightInfo) and kind == "light":
             return light_capability_props(
                 getattr(primary_entity, "supported_color_modes", []) or [],
                 getattr(primary_entity, "min_mireds", 0),
                 getattr(primary_entity, "max_mireds", 0),
             )
-        if isinstance(primary_entity, FanInfo) and type_id == "esphomeFan":
+        if isinstance(primary_entity, FanInfo) and kind == "fan":
             return {
                 "speedLevels":         str(getattr(primary_entity, "supported_speed_count", 0) or 0),
                 "supportsOscillation": bool(getattr(primary_entity, "supports_oscillation", False)),
                 "supportsDirection":   bool(getattr(primary_entity, "supports_direction", False)),
             }
-        if isinstance(primary_entity, CoverInfo) and type_id == "esphomeCover":
+        if isinstance(primary_entity, CoverInfo) and kind == "cover":
             return {
                 "supportsPosition": bool(getattr(primary_entity, "supports_position", True)),
                 "supportsTilt":     bool(getattr(primary_entity, "supports_tilt", False)),
+                "supportsStop":     bool(getattr(primary_entity, "supports_stop", False)),
                 "deviceClass":      getattr(primary_entity, "device_class", "") or "",
             }
-        if isinstance(primary_entity, LockInfo) and type_id == "esphomeLock":
+        if isinstance(primary_entity, LockInfo) and kind == "lock":
             return {
                 "supportsOpen": bool(getattr(primary_entity, "supports_open", False)),
                 "requiresCode": bool(getattr(primary_entity, "requires_code", False)),
             }
-        if isinstance(primary_entity, ClimateInfo) and type_id == "esphomeClimate":
+        if isinstance(primary_entity, ClimateInfo) and kind == "climate":
             from aioesphomeapi import ClimateMode
             modes      = list(getattr(primary_entity, "supported_modes", []) or [])
             # By member name, never str(): str() of the IntEnum is the digit.
@@ -2372,6 +2974,252 @@ class Plugin(indigo.PluginBase):
                 "SupportsHvacFanMode":     bool(getattr(primary_entity, "supported_fan_modes", []) or []),
             }
         return {}
+
+    @staticmethod
+    def _props_for_added_kind(kind, entity):
+        """Capability props for a valve, siren, alarm panel or media player."""
+        if kind == "valve":
+            return {
+                "supportsPosition": bool(getattr(entity, "supports_position", False)),
+                "supportsStop":     bool(getattr(entity, "supports_stop", False)),
+                "deviceClass":      getattr(entity, "device_class", "") or "",
+            }
+        if kind == "siren":
+            return {
+                "tones":            ", ".join(str(t) for t in (getattr(entity, "tones", []) or [])),
+                "supportsVolume":   bool(getattr(entity, "supports_volume", False)),
+                "supportsDuration": bool(getattr(entity, "supports_duration", False)),
+            }
+        if kind == "alarm":
+            try:
+                features = int(getattr(entity, "supported_features", 0) or 0)
+            except (TypeError, ValueError):
+                features = 0
+            return {
+                "requiresCode":      bool(getattr(entity, "requires_code", False)),
+                "requiresCodeToArm": bool(getattr(entity, "requires_code_to_arm", False)),
+                "supportedFeatures": str(features),
+            }
+        if kind == "media":
+            return {"supportsPause": bool(getattr(entity, "supports_pause", False))}
+        return {}
+
+    # --------------------------------------------------------
+    # v0.11.0: one Indigo device for every further control
+    # --------------------------------------------------------
+
+    def _entity_device_kind(self, entity, entities, primary_key):
+        """The kind of a further control that should get a device of its own,
+        or None. Skipped: the node's primary entity (the node device already
+        controls it), config and diagnostic entities, entities the firmware
+        hides by default, and a plug's status LED."""
+        kind = entity_kind(entity)
+        if kind not in ENTITY_DEVICE_TYPE_FOR_KIND:
+            return None
+        if primary_key is not None and getattr(entity, "key", None) == primary_key:
+            return None
+        if _entity_category_int(entity) != 0:
+            return None
+        if getattr(entity, "disabled_by_default", False):
+            return None
+        if kind == "light" and light_is_status_only(entity, entities):
+            return None
+        return kind
+
+    def _scan_entity_devices(self, mac):
+        """{entity key: device} for every entity device of this node, disabled ones too."""
+        found = {}
+        for d in indigo.devices.iter("self"):
+            if d.deviceTypeId not in ENTITY_DEVICE_TYPES:
+                continue
+            props = d.pluginProps
+            if normalise_mac(props.get("nodeMac", "")) != mac:
+                continue
+            try:
+                found.setdefault(int(props.get("entityKey", 0)), d)
+            except (TypeError, ValueError):
+                continue
+        return found
+
+    def _ensure_entity_devices(self, mac, node_dev, entities):
+        """Make an Indigo device for every further control on the node that
+        has none, and keep the capability props of those that exist current.
+
+        A device the user deleted is not made again: the keys already made are
+        remembered on the node device (entityDevicesMade), and only the menu
+        item Make Devices for Every Control brings them back. A disabled one is
+        left alone. Asyncio thread only.
+        """
+        _, primary = self._classify_node_type(entities)
+        primary_key = getattr(primary, "key", None) if primary is not None else None
+        try:
+            made = set(int(k) for k in json.loads(node_dev.pluginProps.get("entityDevicesMade", "") or "[]"))
+        except (TypeError, ValueError):
+            made = set()
+        made_before = set(made)
+        existing = self._scan_entity_devices(mac)
+        force = mac in self._remake_entity_devices
+        self._remake_entity_devices.discard(mac)
+        created = 0
+        for e in entities:
+            kind = self._entity_device_kind(e, entities, primary_key)
+            if kind is None:
+                continue
+            key = int(e.key)
+            type_id = ENTITY_DEVICE_TYPE_FOR_KIND[kind]
+            dev = existing.get(key)
+            if dev is not None:
+                made.add(key)
+                if not dev.enabled:
+                    continue
+                self.entity_devs[(mac, key)] = dev.id
+                self._refresh_entity_device_props(dev, type_id, e)
+                continue
+            if key in made and not force:
+                continue        # the user deleted it; leave it deleted
+            dev = self._create_entity_device(mac, node_dev, e, type_id)
+            if dev is not None:
+                made.add(key)
+                created += 1
+        if made != made_before:
+            try:
+                fresh = indigo.devices[node_dev.id]
+                props = dict(fresh.pluginProps)
+                props["entityDevicesMade"] = json.dumps(sorted(made))
+                fresh.replacePluginPropsOnServer(props)
+                self.nodes_by_mac[mac] = indigo.devices[node_dev.id]
+            except Exception as exc:
+                self.logger.debug(f"{mac}: could not record the entity devices made: {exc}")
+        return created
+
+    def _entity_device_props(self, mac, entity, type_id):
+        props = {
+            "nodeMac":    mac,
+            "entityKey":  str(int(entity.key)),
+            "entityName": entity.name or entity.object_id or "",
+            "objectId":   getattr(entity, "object_id", "") or "",
+        }
+        props.update(self._props_for_primary(type_id, entity))
+        return props
+
+    def _refresh_entity_device_props(self, dev, type_id, entity):
+        """Bring capability props up to date after a firmware change. Writes
+        only when something differs, because a props write restarts the device."""
+        mac = normalise_mac(dev.pluginProps.get("nodeMac", ""))
+        wanted = self._entity_device_props(mac, entity, type_id)
+        current = dict(dev.pluginProps)
+        if all(current.get(k) == v for k, v in wanted.items()):
+            return
+        current.update(wanted)
+        try:
+            dev.replacePluginPropsOnServer(current)
+        except Exception as exc:
+            self.logger.debug(f"{dev.name}: props refresh failed: {exc}")
+
+    def _create_entity_device(self, mac, node_dev, entity, type_id):
+        """Create one entity device, grouped with the node device where Indigo
+        allows it, in the node device's folder."""
+        label = entity.name or entity.object_id or str(entity.key)
+        name = f"{node_dev.name} - {label}"
+        props = self._entity_device_props(mac, entity, type_id)
+        folder_id = getattr(node_dev, "folderId", 0) or 0
+        if not folder_id:
+            try:
+                folder_id = self._ensure_device_folder(DEVICE_FOLDER_NAME)
+            except Exception:
+                folder_id = 0
+        kwargs = dict(
+            protocol=indigo.kProtocol.Plugin,
+            pluginId=self.pluginId,
+            address=f"{mac}-{int(entity.key)}",
+            name=name,
+            deviceTypeId=type_id,
+            props=props,
+            folder=folder_id,
+        )
+        try:
+            try:
+                dev = indigo.device.create(groupWithDevice=node_dev.id, **kwargs)
+            except TypeError:
+                # A host without device grouping: the device is still made, ungrouped.
+                dev = indigo.device.create(**kwargs)
+            dev = indigo.devices[dev.id]
+            dev.stateListOrDisplayStateIdChanged()
+            self.entity_devs[(mac, int(entity.key))] = dev.id
+            # Only ever made while the node is connected.
+            dev.updateStateOnServer("connected", True)
+            self.logger.info(f"Created Indigo device: {dev.name} for '{label}' on {node_dev.name}")
+            if type_id in UNPROVEN_ENTITY_DEVICE_TYPES:
+                self.logger.info(
+                    f"{dev.name}: this kind of device is built from the ESPHome documents and "
+                    "has not yet been proven on real hardware. If it works (or does not) for "
+                    "you, please say so on the plugin's GitHub page."
+                )
+            return dev
+        except Exception:
+            self.logger.exception(f"Failed to create a device for '{label}' on {node_dev.name}")
+            return None
+
+    def _find_entity_device(self, mac, key):
+        """The enabled entity device for (mac, key), or None. Cache only: the
+        cache is filled by deviceStartComm and by creation, so an entity with
+        no device costs nothing per state update."""
+        try:
+            dev_id = self.entity_devs.get((mac, int(key)))
+        except (TypeError, ValueError):
+            return None
+        if dev_id is None:
+            return None
+        try:
+            dev = indigo.devices[dev_id]
+        except Exception:
+            self.entity_devs.pop((mac, int(key)), None)
+            return None
+        if not getattr(dev, "enabled", True):
+            return None
+        return dev
+
+    def _set_entity_devices_connected(self, mac, connected):
+        """Mirror the node's connection onto each of its entity devices."""
+        for (m, key), _ in list(self.entity_devs.items()):
+            if m != mac:
+                continue
+            dev = self._find_entity_device(mac, key)
+            if dev is None or dev.states.get("connected") == bool(connected):
+                continue
+            try:
+                dev.updateStateOnServer("connected", bool(connected))
+            except Exception as exc:
+                self.logger.debug(f"{dev.name}: connected state write failed: {exc}")
+
+    def _store_node_actions(self, mac, services):
+        """Keep the node's API actions (name and typed arguments) on the node
+        device, so the Run Node Action dialog can list them while it is offline."""
+        node = self._find_node_device(mac)
+        if node is None:
+            return
+        spec = []
+        for svc in services or []:
+            name = getattr(svc, "name", "")
+            if not name:
+                continue
+            spec.append({
+                "name": name,
+                "args": [{"name": getattr(a, "name", ""),
+                          "type": node_action_arg_type(getattr(a, "type", None))}
+                         for a in (getattr(svc, "args", []) or [])],
+            })
+        spec.sort(key=lambda x: x["name"].lower())
+        text = json.dumps(spec)
+        if (node.pluginProps.get("nodeActions", "") or "[]") == text:
+            return
+        try:
+            props = dict(node.pluginProps)
+            props["nodeActions"] = text
+            node.replacePluginPropsOnServer(props)
+            self.nodes_by_mac[mac] = indigo.devices[node.id]
+        except Exception as exc:
+            self.logger.debug(f"{mac}: could not store the node's actions: {exc}")
 
     def _write_node_info_states(self, dev, mac, ip, board, esp_v, entity_key_map):
         """Populate the plugin-supplied node info states (ipAddress,
@@ -2416,27 +3264,45 @@ class Plugin(indigo.PluginBase):
     # Indigo native control callbacks
     # --------------------------------------------------------
 
+    def _target_of(self, dev):
+        """(mac, entity key, kind) behind a node device or an entity device.
+
+        A node device is addressed by its MAC and controls its primary entity
+        (entityKeyMap "primary"); an entity device carries nodeMac and entityKey
+        in its props. key is 0 when it cannot be read.
+        """
+        kind = KIND_FOR_DEVICE_TYPE.get(dev.deviceTypeId, "")
+        if dev.deviceTypeId in ENTITY_DEVICE_TYPES:
+            mac = normalise_mac(dev.pluginProps.get("nodeMac", ""))
+            try:
+                key = int(dev.pluginProps.get("entityKey", 0) or 0)
+            except (TypeError, ValueError):
+                key = 0
+            return mac, key, kind
+        try:
+            em = json.loads(dev.pluginProps.get("entityKeyMap", "") or "{}")
+            key = int(em.get("primary", {}).get("key", 0))
+        except Exception:
+            key = 0
+        return dev.address, key, kind
+
     def actionControlDevice(self, action, dev):
         """Single Indigo dispatcher for both relay and dimmer actions.
 
         v0.4.0: dev is now the SINGLE node device, and the primary
         entity's ESPHome key lives in pluginProps["entityKeyMap"]
-        under state_id "primary". Look it up there.
+        under state_id "primary". v0.11.0: dev may also be an entity device,
+        which carries its node's MAC and its entity key in its props.
+        Dispatch is by the kind of entity behind the device.
         """
-        mac = dev.address                 # node device's address IS the MAC
         # Indigo's own examples name Status Request both ways; accept either.
         if action.deviceAction in (indigo.kDeviceAction.RequestStatus,
                                    indigo.kUniversalAction.RequestStatus):
             self._request_status(dev)
             return
-        try:
-            em = json.loads(dev.pluginProps.get("entityKeyMap", "") or "{}")
-            key = int(em.get("primary", {}).get("key", 0))
-        except Exception:
-            self.logger.warning(f"{dev.name}: entityKeyMap missing/invalid in pluginProps")
-            return
+        mac, key, kind = self._target_of(dev)
         if not key:
-            self.logger.warning(f"{dev.name}: no primary entity key — node has no controllable entity")
+            self.logger.warning(f"{dev.name}: no entity key found, so there is nothing to control")
             return
         conn = self.connections.get(mac, {})
         client = conn.get("client")
@@ -2446,7 +3312,7 @@ class Plugin(indigo.PluginBase):
 
         da = action.deviceAction
 
-        if dev.deviceTypeId == "esphomeSwitch":
+        if kind == "switch":
             if da == indigo.kDeviceAction.TurnOn:
                 target = True
             elif da == indigo.kDeviceAction.TurnOff:
@@ -2467,7 +3333,7 @@ class Plugin(indigo.PluginBase):
             self.async_loop.call_soon_threadsafe(_do_switch)
             return
 
-        if dev.deviceTypeId == "esphomeLight":
+        if kind == "light":
             # Empirically, ESPHome's light_command(state=False) without
             # an explicit brightness can be silently dropped on some
             # light types (monochromatic + default_transition_length).
@@ -2527,7 +3393,7 @@ class Plugin(indigo.PluginBase):
             self.async_loop.call_soon_threadsafe(_do_light)
             return
 
-        if dev.deviceTypeId == "esphomeFan":
+        if kind == "fan":
             try:
                 max_speed = int((dev.pluginProps.get("speedLevels") or "0"))
             except (TypeError, ValueError):
@@ -2566,7 +3432,7 @@ class Plugin(indigo.PluginBase):
             self.async_loop.call_soon_threadsafe(_do_fan)
             return
 
-        if dev.deviceTypeId == "esphomeLock":
+        if kind == "lock":
             from aioesphomeapi import LockCommand
             if da == indigo.kDeviceAction.TurnOn:
                 cmd = LockCommand.LOCK
@@ -2587,14 +3453,14 @@ class Plugin(indigo.PluginBase):
             self.async_loop.call_soon_threadsafe(_do_lock)
             return
 
-        if dev.deviceTypeId == "esphomeClimate":
+        if kind == "climate":
             # actionControlDevice doesn't carry thermostat-specific actions;
             # Indigo routes those to actionControlThermostat. Nothing to do
             # here - leave for that callback.
             self.logger.debug(f"Climate device on actionControlDevice path: {da}")
             return
 
-        if dev.deviceTypeId == "esphomeCover":
+        if kind == "cover":
             # Indigo's brightness 0-100 maps to position 0.0-1.0 (0=closed)
             cover_kwargs = {"key": key}
             if da == indigo.kDeviceAction.TurnOn:
@@ -2627,7 +3493,49 @@ class Plugin(indigo.PluginBase):
             self.async_loop.call_soon_threadsafe(_do_cover)
             return
 
+        if kind in ("valve", "siren", "media"):
+            self._control_added_kind(dev, action, kind, client, key)
+            return
+
         self.logger.debug(f"actionControlDevice: no handler for type {dev.deviceTypeId} on {dev.name}")
+
+    def _control_added_kind(self, dev, action, kind, client, key):
+        """Turn On / Off / Toggle (and brightness, for a valve) on a valve,
+        siren or media player entity device."""
+        da = action.deviceAction
+        if da == indigo.kDeviceAction.TurnOn:
+            op = "on"
+        elif da == indigo.kDeviceAction.TurnOff:
+            op = "off"
+        elif da == indigo.kDeviceAction.Toggle:
+            op = "off" if bool(dev.onState) else "on"
+        elif kind == "valve" and da == indigo.kDeviceAction.SetBrightness:
+            op = ("level", int(action.actionValue))
+        elif kind == "valve" and da in (indigo.kDeviceAction.BrightenBy, indigo.kDeviceAction.DimBy):
+            delta = int(action.actionValue)
+            if da == indigo.kDeviceAction.DimBy:
+                delta = -delta
+            op = ("level", max(0, min(100, (dev.brightness or 0) + delta)))
+        else:
+            self.logger.debug(f"Unhandled {kind} action {da} on {dev.name}")
+            return
+        call = entity_command(kind, key, op, dict(dev.pluginProps))
+        if call is None:
+            self.logger.warning(f"{dev.name}: that command does not apply to this {kind}")
+            return
+        self._send_command(dev.name, client, *call)
+
+    def _send_command(self, label, client, method, kwargs):
+        """Run client.<method>(**kwargs) on the asyncio thread, logging a failure.
+        A method that returns a coroutine (newer aioesphomeapi) is awaited."""
+        def _do():
+            try:
+                result = getattr(client, method)(**kwargs)
+                if asyncio.iscoroutine(result):
+                    self._spawn_task(result, f"{method} for {label}")
+            except Exception:
+                self.logger.exception(f"{method} failed for {label}")
+        self.async_loop.call_soon_threadsafe(_do)
 
     def _request_status(self, dev):
         """Status Request for a node device.
@@ -2637,7 +3545,10 @@ class Plugin(indigo.PluginBase):
         entity. So a status request re-writes those, on the asyncio thread
         where every other state write for this node happens.
         """
+        only_key = None
         mac = dev.address
+        if dev.deviceTypeId in ENTITY_DEVICE_TYPES:
+            mac, only_key, _ = self._target_of(dev)
         if not self._node_is_live(mac):
             self.logger.warning(f"{dev.name}: not connected to {mac}")
             self._sync_connection_states(dev)
@@ -2646,16 +3557,21 @@ class Plugin(indigo.PluginBase):
         if loop is None or not loop.is_running():
             self.logger.warning(f"{dev.name}: the plugin's connection thread is not running")
             return
-        loop.call_soon_threadsafe(self._replay_cached_states, mac, dev.name)
+        loop.call_soon_threadsafe(self._replay_cached_states, mac, dev.name, only_key)
 
-    def _replay_cached_states(self, mac, name):
-        """Re-apply the last state each entity sent. Runs on the asyncio thread."""
-        cached = list(((self.connections.get(mac) or {}).get("states") or {}).values())
+    def _replay_cached_states(self, mac, name, only_key=None):
+        """Re-apply the last state each entity sent (or only entity only_key).
+        Runs on the asyncio thread."""
+        states = (self.connections.get(mac) or {}).get("states") or {}
+        if only_key is not None:
+            cached = [states[only_key]] if only_key in states else []
+        else:
+            cached = list(states.values())
         if not cached:
             self.logger.info(f"{name}: connected, but the device has sent no readings yet")
             return
         for state in cached:
-            self._on_entity_state(mac, state)
+            self._on_entity_state(mac, state, replay=True)
         self.logger.info(f"{name}: status refreshed from the latest readings the device sent")
 
     def actionControlSensor(self, action, dev):
@@ -2842,6 +3758,568 @@ class Plugin(indigo.PluginBase):
         self.async_loop.call_soon_threadsafe(_do)
 
     # --------------------------------------------------------
+    # v0.11.0: actions on every entity, node actions, siren, alarm, media
+    # --------------------------------------------------------
+
+    def _node_for(self, dev):
+        """(node device, mac) for a node device or an entity device. The node
+        device may be None for an entity device whose node device is gone."""
+        if dev.deviceTypeId in ENTITY_DEVICE_TYPES:
+            mac = normalise_mac(dev.pluginProps.get("nodeMac", ""))
+            return self._find_node_device(mac), mac
+        return dev, dev.address
+
+    def _entity_map(self, dev):
+        try:
+            return json.loads(dev.pluginProps.get("entityKeyMap", "") or "{}")
+        except Exception:
+            return {}
+
+    def _list_entities_of_kinds(self, dev_id, kinds, include_primary=False):
+        """[(state_id, name)] of the node's entities of these kinds, for an
+        action dialog menu. Works from an entity device too (lists its node's)."""
+        try:
+            dev = indigo.devices[int(dev_id)] if dev_id else None
+        except Exception:
+            return []
+        if dev is None:
+            return []
+        node, _ = self._node_for(dev)
+        if node is None:
+            return []
+        items = []
+        for sid, info in self._entity_map(node).items():
+            if info.get("kind") not in kinds:
+                continue
+            if sid == "primary" and not include_primary:
+                continue
+            label = info.get("name") or sid
+            if sid == "primary":
+                label = f"{label} (this device)"
+            items.append((sid, label))
+        items.sort(key=lambda x: x[1].lower())
+        return items
+
+    def getControllableEntities(self, filter, valuesDict, typeId, targetId):
+        return self._list_entities_of_kinds(targetId, CONTROLLABLE_KINDS, include_primary=True)
+
+    def getTextEntities(self, filter, valuesDict, typeId, targetId):
+        return self._list_entities_of_kinds(targetId, {"textinput"})
+
+    def getDateTimeEntities(self, filter, valuesDict, typeId, targetId):
+        return self._list_entities_of_kinds(targetId, {"date", "time", "datetime"})
+
+    def getUpdateEntities(self, filter, valuesDict, typeId, targetId):
+        return self._list_entities_of_kinds(targetId, {"update"})
+
+    def getNodeActions(self, filter, valuesDict, typeId, targetId):
+        """The node's API actions, from the copy kept on the node device."""
+        try:
+            dev = indigo.devices[int(targetId)] if targetId else None
+        except Exception:
+            return []
+        node = self._node_for(dev)[0] if dev is not None else None
+        return [(a["name"], self._node_action_label(a)) for a in self._node_action_specs(node)]
+
+    @staticmethod
+    def _node_action_specs(node):
+        if node is None:
+            return []
+        try:
+            specs = json.loads(node.pluginProps.get("nodeActions", "") or "[]")
+        except Exception:
+            return []
+        return [a for a in specs if isinstance(a, dict) and a.get("name")]
+
+    @staticmethod
+    def _node_action_label(spec):
+        args = spec.get("args") or []
+        if not args:
+            return f"{spec['name']} (no arguments)"
+        return f"{spec['name']} ({', '.join(a.get('name', '') + ' ' + a.get('type', '') for a in args)})"
+
+    def nodeActionChosen(self, valuesDict, typeId, devId):
+        """Dialog callback: show which arguments the chosen node action takes."""
+        try:
+            dev = indigo.devices[int(devId)]
+        except Exception:
+            return valuesDict
+        node = self._node_for(dev)[0]
+        name = valuesDict.get("nodeAction", "")
+        for spec in self._node_action_specs(node):
+            if spec["name"] != name:
+                continue
+            args = spec.get("args") or []
+            if args:
+                valuesDict["argsHelp"] = "; ".join(
+                    f"{a.get('name', '')}=<{a.get('type', '')}>" for a in args)
+            else:
+                valuesDict["argsHelp"] = "No arguments"
+            break
+        return valuesDict
+
+    def _substitute(self, text):
+        """Indigo's %%v:ID%% / %%d:ID:state%% substitution, where the host offers it."""
+        sub = getattr(self, "substitute", None)
+        if not callable(sub) or "%%" not in (text or ""):
+            return text or ""
+        try:
+            return sub(text)
+        except Exception as exc:
+            self.logger.warning(f"Could not substitute '{text}': {exc}")
+            return text
+
+    def _live_client(self, dev, mac):
+        conn = self.connections.get(mac) or {}
+        client = conn.get("client")
+        if client is None or not self._node_is_live(mac):
+            self.logger.warning(f"{dev.name}: not connected to {mac}, so the command was not sent")
+            return None
+        return client
+
+    def actionRunNodeAction(self, action, dev):
+        """Run one of the node's own API actions (an ESPHome `api: actions:`
+        entry), with its arguments typed as the node declared them."""
+        node, mac = self._node_for(dev)
+        name = (action.props.get("nodeAction") or "").strip()
+        if not name:
+            self.logger.warning(f"{dev.name}: no node action chosen in the action's settings")
+            return
+        client = self._live_client(dev, mac)
+        if client is None:
+            return
+        svc = ((self.connections.get(mac) or {}).get("services") or {}).get(name)
+        if svc is None:
+            self.logger.warning(f"{dev.name}: the node no longer offers an action called '{name}'")
+            return
+        specs = [{"name": getattr(a, "name", ""), "type": node_action_arg_type(getattr(a, "type", None))}
+                 for a in (getattr(svc, "args", []) or [])]
+        text = self._substitute(action.props.get("arguments", "") or "")
+        values, errors = parse_node_action_args(text, specs)
+        if errors:
+            self.logger.warning(f"{dev.name}: node action '{name}' not run. {' '.join(errors)}")
+            return
+
+        def _do():
+            try:
+                result = client.execute_service(svc, values)
+                if asyncio.iscoroutine(result):
+                    self._spawn_task(result, f"node action {name} on {dev.name}")
+            except Exception:
+                self.logger.exception(f"Node action '{name}' failed on {dev.name}")
+                return
+            self.logger.info(f"{dev.name}: ran node action '{name}'")
+
+        self.async_loop.call_soon_threadsafe(_do)
+
+    def actionControlEntity(self, action, dev):
+        """Turn on, off or toggle, stop, or set the level of any controllable
+        entity on the node, including config entities that have no device."""
+        node, mac = self._node_for(dev)
+        if node is None:
+            self.logger.warning(f"{dev.name}: its node device was not found")
+            return
+        sid = (action.props.get("entityStateId") or "").strip()
+        info = self._entity_map(node).get(sid)
+        if not info:
+            self.logger.warning(f"{dev.name}: no entity chosen, or it is no longer on the node")
+            return
+        kind = info.get("kind", "")
+        op = (action.props.get("operation") or "on").strip()
+        if op == "toggle":
+            current = node.onState if sid == "primary" else node.states.get(sid)
+            op = "off" if bool(current) else "on"
+        elif op == "level":
+            try:
+                level = float(self._substitute(str(action.props.get("level", ""))))
+            except (TypeError, ValueError):
+                self.logger.warning(f"{dev.name}: the level must be a number from 0 to 100")
+                return
+            op = ("level", level)
+        props = {k: info[k] for k in ("supportsStop", "supportsPosition", "supportsPause",
+                                      "speedLevels") if k in info}
+        if sid == "primary":
+            props.update({k: node.pluginProps.get(k) for k in
+                          ("supportsStop", "supportsPosition", "supportsPause", "speedLevels")
+                          if node.pluginProps.get(k) is not None})
+        call = entity_command(kind, info.get("key", 0), op, props)
+        if call is None:
+            self.logger.warning(f"{dev.name}: '{info.get('name', sid)}' cannot do that")
+            return
+        client = self._live_client(dev, mac)
+        if client is None:
+            return
+        self._send_command(f"{dev.name} ({info.get('name', sid)})", client, *call)
+
+    def actionStop(self, action, dev):
+        """Stop a cover or valve where it is."""
+        mac, key, kind = self._target_of(dev)
+        if kind not in ("cover", "valve") or not key:
+            self.logger.warning(f"{dev.name}: Stop is for covers and valves")
+            return
+        call = entity_command(kind, key, "stop", dict(dev.pluginProps))
+        if call is None:
+            self.logger.warning(f"{dev.name}: this {kind} cannot stop part-way")
+            return
+        client = self._live_client(dev, mac)
+        if client is not None:
+            self._send_command(dev.name, client, *call)
+
+    def _entity_by_state_id(self, dev, state_id, kinds):
+        node, mac = self._node_for(dev)
+        info = self._entity_map(node).get(state_id) if node is not None else None
+        if not info or info.get("kind") not in kinds:
+            self.logger.warning(f"{dev.name}: no suitable entity chosen, or it is no longer on the node")
+            return None, mac
+        return info, mac
+
+    def actionSetTextValue(self, action, dev):
+        info, mac = self._entity_by_state_id(dev, (action.props.get("entityStateId") or "").strip(),
+                                             {"textinput"})
+        if info is None:
+            return
+        text = self._substitute(action.props.get("value", "") or "")
+        lo, hi = int(info.get("min", 0) or 0), int(info.get("max", 255) or 255)
+        if not lo <= len(text) <= hi:
+            self.logger.warning(f"{dev.name}: '{info.get('name')}' takes {lo} to {hi} characters, "
+                                f"and the text has {len(text)}")
+            return
+        client = self._live_client(dev, mac)
+        if client is not None:
+            self._send_command(dev.name, client, "text_command",
+                               {"key": int(info["key"]), "state": text})
+
+    def actionSetDateTimeValue(self, action, dev):
+        info, mac = self._entity_by_state_id(dev, (action.props.get("entityStateId") or "").strip(),
+                                             {"date", "time", "datetime"})
+        if info is None:
+            return
+        try:
+            kwargs = parse_entity_date_time(info["kind"],
+                                            self._substitute(action.props.get("value", "") or ""))
+        except ValueError as exc:
+            self.logger.warning(f"{dev.name}: {exc}")
+            return
+        kwargs["key"] = int(info["key"])
+        client = self._live_client(dev, mac)
+        if client is not None:
+            self._send_command(dev.name, client, f"{info['kind']}_command", kwargs)
+
+    def actionUpdateEntity(self, action, dev):
+        """Install the update an update entity offers, or ask it to check."""
+        info, mac = self._entity_by_state_id(dev, (action.props.get("entityStateId") or "").strip(),
+                                             {"update"})
+        if info is None:
+            return
+        from aioesphomeapi import UpdateCommand
+        cmd = UpdateCommand.CHECK if action.props.get("command") == "check" else UpdateCommand.INSTALL
+        client = self._live_client(dev, mac)
+        if client is not None:
+            self._send_command(dev.name, client, "update_command",
+                               {"key": int(info["key"]), "command": cmd})
+
+    def actionSoundSiren(self, action, dev):
+        mac, key, kind = self._target_of(dev)
+        if kind != "siren" or not key:
+            return
+        kwargs = {"key": key, "state": True}
+        tone = (action.props.get("tone") or "").strip()
+        if tone:
+            kwargs["tone"] = tone
+        for field, kw, scale in (("volume", "volume", 100.0), ("duration", "duration", None)):
+            raw = str(action.props.get(field, "") or "").strip()
+            if not raw:
+                continue
+            try:
+                value = float(raw)
+            except ValueError:
+                self.logger.warning(f"{dev.name}: the siren's {field} must be a number")
+                return
+            kwargs[kw] = max(0.0, min(1.0, value / scale)) if scale else int(max(0, value))
+        client = self._live_client(dev, mac)
+        if client is not None:
+            self._send_command(dev.name, client, "siren_command", kwargs)
+
+    _ALARM_COMMANDS = ("DISARM", "ARM_AWAY", "ARM_HOME", "ARM_NIGHT", "ARM_VACATION",
+                       "ARM_CUSTOM_BYPASS", "TRIGGER")
+
+    def actionAlarmCommand(self, action, dev):
+        mac, key, kind = self._target_of(dev)
+        if kind != "alarm" or not key:
+            return
+        from aioesphomeapi import AlarmControlPanelCommand
+        name = (action.props.get("command") or "").strip().upper()
+        if name not in self._ALARM_COMMANDS:
+            self.logger.warning(f"{dev.name}: '{name.lower()}' is not an alarm panel command")
+            return
+        code = self._substitute(action.props.get("code", "") or "").strip()
+        client = self._live_client(dev, mac)
+        if client is not None:
+            self._send_command(dev.name, client, "alarm_control_panel_command",
+                               {"key": key, "command": AlarmControlPanelCommand[name],
+                                "code": code or None})
+
+    _MEDIA_COMMANDS = ("PLAY", "PAUSE", "STOP", "MUTE", "UNMUTE", "TOGGLE",
+                       "VOLUME_UP", "VOLUME_DOWN")
+
+    def actionMediaPlayerCommand(self, action, dev):
+        mac, key, kind = self._target_of(dev)
+        if kind != "media" or not key:
+            return
+        from aioesphomeapi import MediaPlayerCommand
+        name = (action.props.get("command") or "").strip().upper()
+        kwargs = {"key": key}
+        if name == "SET_VOLUME":
+            try:
+                kwargs["volume"] = max(0.0, min(1.0, float(
+                    self._substitute(str(action.props.get("volume", "")))) / 100.0))
+            except (TypeError, ValueError):
+                self.logger.warning(f"{dev.name}: the volume must be a number from 0 to 100")
+                return
+        elif name == "PLAY_URL":
+            url = self._substitute(action.props.get("mediaUrl", "") or "").strip()
+            if not url:
+                self.logger.warning(f"{dev.name}: no address given to play")
+                return
+            kwargs["media_url"] = url
+            if as_bool(action.props.get("announcement", False)):
+                kwargs["announcement"] = True
+        elif name in self._MEDIA_COMMANDS:
+            kwargs["command"] = MediaPlayerCommand[name]
+        else:
+            self.logger.warning(f"{dev.name}: '{name.lower()}' is not a media player command")
+            return
+        client = self._live_client(dev, mac)
+        if client is not None:
+            self._send_command(dev.name, client, "media_player_command", kwargs)
+
+    def validateActionConfigUi(self, valuesDict, typeId, devId):
+        """Check the new actions' fields when the dialog is saved. A value that
+        still holds an Indigo %%...%% substitution is only checked at run time."""
+        errors = indigo.Dict()
+        try:
+            dev = indigo.devices[int(devId)]
+        except Exception:
+            dev = None
+        node = self._node_for(dev)[0] if dev is not None else None
+        if typeId == "runNodeAction":
+            name = valuesDict.get("nodeAction", "")
+            spec = next((a for a in self._node_action_specs(node) if a["name"] == name), None)
+            if not name:
+                errors["nodeAction"] = "Choose one of the node's actions."
+            elif spec is not None:
+                text = valuesDict.get("arguments", "") or ""
+                _, problems = parse_node_action_args(text, spec.get("args") or [],
+                                                     check_types="%%" not in text)
+                if problems:
+                    errors["arguments"] = " ".join(problems)
+        elif typeId == "controlEntity":
+            if not valuesDict.get("entityStateId"):
+                errors["entityStateId"] = "Choose an entity."
+            if valuesDict.get("operation") == "level":
+                raw = str(valuesDict.get("level", "")).strip()
+                if "%%" not in raw:
+                    try:
+                        ok = 0 <= float(raw) <= 100
+                    except ValueError:
+                        ok = False
+                    if not ok:
+                        errors["level"] = "Enter a level from 0 to 100."
+        elif typeId == "setDateTimeValue":
+            sid = valuesDict.get("entityStateId", "")
+            info = self._entity_map(node).get(sid) if node is not None else None
+            value = valuesDict.get("value", "") or ""
+            if not sid:
+                errors["entityStateId"] = "Choose an entity."
+            elif info and "%%" not in value:
+                try:
+                    parse_entity_date_time(info.get("kind", ""), value)
+                except ValueError as exc:
+                    errors["value"] = str(exc)
+        elif typeId in ("setTextValue", "updateEntity"):
+            if not valuesDict.get("entityStateId"):
+                errors["entityStateId"] = "Choose an entity."
+        if errors:
+            return (False, valuesDict, errors)
+        return (True, valuesDict)
+
+    # --------------------------------------------------------
+    # v0.11.0: node log forwarding
+    # --------------------------------------------------------
+
+    def _apply_log_subscription(self, mac):
+        """Start, change or stop forwarding the node's log, to match its
+        device's settings. Asyncio thread only; a no-op while not connected."""
+        conn = self.connections.get(mac)
+        if not conn or conn.get("client") is None or conn.get("info") is None:
+            return
+        client = conn["client"]
+        node = self._find_node_device(mac)
+        want = node is not None and as_bool(node.pluginProps.get("forwardLogs", False))
+        level = node_log_level(node.pluginProps.get("nodeLogLevel")) if want else None
+        if conn.get("log_level") == level:
+            return
+        had = conn.get("log_level") is not None
+        self._drop_log_subscription(mac)
+        try:
+            from aioesphomeapi import LogLevel
+        except ImportError:
+            LogLevel = None
+        try:
+            if want:
+                name = node.name
+
+                def _on_log(msg):
+                    self._on_node_log(name, msg)
+                conn["log_unsub"] = client.subscribe_logs(
+                    _on_log, log_level=LogLevel(level) if LogLevel else level)
+                conn["log_level"] = level
+                self.logger.info(f"{name}: forwarding the node's own log to this event log")
+            elif had:
+                # Unsubscribing only stops the callbacks; asking for level NONE
+                # stops the node sending (aioesphomeapi's own advice).
+                stop = client.subscribe_logs(
+                    lambda _m: None, log_level=LogLevel(0) if LogLevel else 0)
+                if callable(stop):
+                    stop()
+        except Exception as exc:
+            self.logger.warning(f"{mac}: could not change the node's log forwarding: {exc}")
+
+    def _drop_log_subscription(self, mac):
+        conn = self.connections.get(mac) or {}
+        unsub = conn.pop("log_unsub", None)
+        conn["log_level"] = None
+        if callable(unsub):
+            try:
+                unsub()
+            except Exception:
+                pass
+
+    def _on_node_log(self, name, msg):
+        line = node_log_line(getattr(msg, "message", ""))
+        if not line:
+            return
+        self.logger.log(indigo_level_for_node_log(getattr(msg, "level", 0)), f"{name}: {line}")
+
+    # --------------------------------------------------------
+    # v0.11.0: events and calls from the node -> triggers
+    # --------------------------------------------------------
+
+    def _subscribe_node_calls(self, mac, client):
+        """Listen for the node's homeassistant.event / homeassistant.action calls."""
+        sub = getattr(client, "subscribe_service_calls", None)
+        if sub is None:
+            return
+        try:
+            sub(lambda call: self._on_node_call(mac, call))
+        except Exception as exc:
+            self.logger.debug(f"{mac}: could not listen for the node's calls: {exc}")
+
+    def _on_node_call(self, mac, call):
+        """A node asked the controller to do something, or reported an event.
+        Recorded on the node device, then the matching triggers fire."""
+        service = str(getattr(call, "service", "") or "")
+        if not service:
+            return
+        kind = "event" if getattr(call, "is_event", False) else "action"
+        data = {}
+        for field in ("data", "data_template", "variables"):
+            try:
+                data.update({str(k): str(v) for k, v in dict(getattr(call, field, {}) or {}).items()})
+            except (TypeError, ValueError):
+                continue
+        node = self._find_node_device(mac)
+        if node is None:
+            return
+        try:
+            node.updateStatesOnServer([
+                {"key": "lastNodeCall",     "value": f"{kind} {service}"},
+                {"key": "lastNodeCallData", "value": json.dumps(data, sort_keys=True)},
+            ])
+        except Exception as exc:
+            self.logger.debug(f"{node.name}: could not record the node's call: {exc}")
+        self.logger.debug(f"{node.name}: node sent {kind} '{service}' {data}")
+        for trigger in list(self.event_triggers.values()):
+            if trigger.pluginTypeId != "nodeCallReceived":
+                continue
+            props = trigger.pluginProps
+            if not self._trigger_node_matches(props, node):
+                continue
+            want_kind = (props.get("callKind") or "any").strip().lower()
+            if want_kind not in ("", "any") and want_kind != kind:
+                continue
+            want_name = (props.get("callName") or "").strip().lower()
+            if want_name and want_name != service.lower():
+                continue
+            indigo.trigger.execute(trigger)
+
+    @staticmethod
+    def _trigger_node_matches(props, node):
+        want = str(props.get("nodeDeviceId", "") or "").strip()
+        if want in ("", "any"):
+            return True
+        try:
+            return int(want) == node.id
+        except (TypeError, ValueError):
+            return False
+
+    def _fire_node_event(self, node, state_id, event_type):
+        """An event entity on the node fired: run the matching triggers."""
+        self.logger.debug(f"{node.name}: event '{event_type}' from '{state_id}'")
+        for trigger in list(self.event_triggers.values()):
+            if trigger.pluginTypeId != "nodeEventReceived":
+                continue
+            props = trigger.pluginProps
+            if not self._trigger_node_matches(props, node):
+                continue
+            want_sid = str(props.get("entityStateId", "") or "").strip()
+            if want_sid not in ("", "any") and want_sid != state_id:
+                continue
+            want_type = (props.get("eventType") or "").strip().lower()
+            if want_type and want_type != event_type.lower():
+                continue
+            indigo.trigger.execute(trigger)
+
+    def getNodeDevicesForTrigger(self, filter="", valuesDict=None, typeId="", targetId=0):
+        items = [("any", "Any ESPHome node")]
+        nodes = [(str(d.id), d.name) for d in indigo.devices.iter("self")
+                 if d.deviceTypeId in self._OUR_DEVICE_TYPES]
+        return items + sorted(nodes, key=lambda x: x[1].lower())
+
+    def getEventEntitiesForTrigger(self, filter="", valuesDict=None, typeId="", targetId=0):
+        items = [("any", "Any event entity")]
+        dev_id = (valuesDict or {}).get("nodeDeviceId", "")
+        if dev_id and dev_id != "any":
+            items += self._list_entities_of_kinds(dev_id, {"event"})
+        return items
+
+    def triggerNodeChanged(self, valuesDict, typeId, devId):
+        """Dialog callback: the node menu changed, so the entity menu reloads."""
+        return valuesDict
+
+    def menuRemakeEntityDevices(self, valuesDict=None, typeId=None):
+        """Make a device again for every further control on every connected
+        node, including ones deleted earlier."""
+        loop = self.async_loop
+        if loop is None or not loop.is_running():
+            self.logger.warning("The plugin's connection thread is not running")
+            return
+        loop.call_soon_threadsafe(self._remake_entity_devices_now)
+        self.logger.info("Making devices for every control on each connected node")
+
+    def _remake_entity_devices_now(self):
+        made = 0
+        for mac, conn in list(self.connections.items()):
+            entities = list((conn.get("entities") or {}).values())
+            node = self._find_node_device(mac)
+            if node is None or not entities or not self._node_is_live(mac):
+                continue
+            self._remake_entity_devices.add(mac)
+            made += self._ensure_entity_devices(mac, node, entities) or 0
+        self.logger.info(f"Made {made} new device{'s' if made != 1 else ''} "
+                         "for controls on connected nodes")
+
+    # --------------------------------------------------------
     # Thermostat actions
     # --------------------------------------------------------
 
@@ -2850,19 +4328,14 @@ class Plugin(indigo.PluginBase):
 
         Routes Indigo's kThermostatAction.* to ESPHome's climate_command(...).
         """
-        if dev.deviceTypeId != "esphomeClimate":
+        if dev.deviceTypeId not in ("esphomeClimate", "esphomeEntityClimate"):
             return
 
-        # v0.4.0: primary entity key lives in entityKeyMap, node device's
-        # address is the MAC directly
-        mac = dev.address
-        try:
-            em = json.loads(dev.pluginProps.get("entityKeyMap", "") or "{}")
-            key = int(em.get("primary", {}).get("key", 0))
-        except Exception:
-            self.logger.warning(f"{dev.name}: entityKeyMap missing/invalid")
-            return
+        # v0.4.0: a node's primary entity key lives in entityKeyMap and its
+        # address is the MAC; v0.11.0: an entity device carries both in props.
+        mac, key, _ = self._target_of(dev)
         if not key:
+            self.logger.warning(f"{dev.name}: no climate entity key found")
             return
         conn = self.connections.get(mac, {})
         client = conn.get("client")
@@ -3168,6 +4641,7 @@ class Plugin(indigo.PluginBase):
             ("Discovered:",        str(len(self.discovered))),
             ("Connected:",         str(connected)),
             ("Indigo nodes:",      str(len(self.nodes_by_mac))),
+            ("Entity devices:",    str(len(self.entity_devs))),
             ("Parked nodes:",      str(len(self.parked))),
             ("Timestamps in Log:", "ON" if self.timestamp_enabled else "OFF"),
         ]
@@ -3204,9 +4678,20 @@ class Plugin(indigo.PluginBase):
         return indigo.PluginBase.getDeviceDisplayStateId(self, dev)
 
     def deviceStartComm(self, dev):
-        # v0.4.0: every device created by this plugin is now a node device
+        if dev.deviceTypeId in ENTITY_DEVICE_TYPES:
+            # v0.11.0: a further control on a node, with a device of its own.
+            mac, key, _ = self._target_of(dev)
+            if mac and key:
+                self.entity_devs[(mac, key)] = dev.id
+            self._refresh_state_list(dev)
+            self._sync_connection_states(dev)
+            return
+        # v0.4.0: every other device created by this plugin is a node device
         # (one per ESPHome node).
         if dev.deviceTypeId in self._OUR_DEVICE_TYPES:
+            # 0.11.0 added states (lastNodeCall...) to every node device.
+            self._refresh_state_list(dev)
+            dev = self._fresh(dev)
             self.nodes_by_mac[dev.address] = dev
             self._keep_churn_out_of_sql_logger(dev)
             # Connected/Status are left over from the last run until something
@@ -3225,6 +4710,11 @@ class Plugin(indigo.PluginBase):
                 # Re-enabled: _stop_if_disabled dropped its connection. A no-op
                 # while one is running or before mDNS has found the node.
                 self.request_connect(dev.address, "device enabled in Indigo")
+            # The log-forwarding choice may have changed (a props change
+            # restarts the device): apply it to a running connection.
+            loop = self.async_loop
+            if loop is not None and loop.is_running():
+                loop.call_soon_threadsafe(self._apply_log_subscription, dev.address)
 
     def _keep_churn_out_of_sql_logger(self, dev):
         """v0.8.5: see SQL_LOGGER_CHURN_STATES. Writes only when something is
@@ -3257,6 +4747,16 @@ class Plugin(indigo.PluginBase):
         Writes only when something differs.
         """
         mac = dev.address
+        if dev.deviceTypeId in ENTITY_DEVICE_TYPES:
+            # An entity device shows only whether its node is connected.
+            mac = normalise_mac(dev.pluginProps.get("nodeMac", ""))
+            live = self._node_is_live(mac)
+            if dev.states.get("connected") != live:
+                try:
+                    dev.updateStateOnServer("connected", live)
+                except Exception as exc:
+                    self.logger.debug(f"{dev.name}: connection state update failed: {exc}")
+            return
         if self._node_is_live(mac):
             connected, status = True, "Online"
         else:
@@ -3275,7 +4775,28 @@ class Plugin(indigo.PluginBase):
         except Exception as exc:
             self.logger.debug(f"{dev.name}: connection state update failed: {exc}")
 
+    def _refresh_state_list(self, dev):
+        """Tell Indigo to re-read the device's state list, so states added in
+        a newer version exist before the first write to them."""
+        try:
+            dev.stateListOrDisplayStateIdChanged()
+        except Exception as exc:
+            self.logger.debug(f"{dev.name}: state list refresh failed: {exc}")
+
+    @staticmethod
+    def _fresh(dev):
+        """The device as the server holds it now (a device object is a snapshot)."""
+        try:
+            return indigo.devices[dev.id]
+        except Exception:
+            return dev
+
     def deviceStopComm(self, dev):
+        if dev.deviceTypeId in ENTITY_DEVICE_TYPES:
+            mac, key, _ = self._target_of(dev)
+            if self.entity_devs.get((mac, key)) == dev.id:
+                self.entity_devs.pop((mac, key), None)
+            return
         if dev.deviceTypeId in self._OUR_DEVICE_TYPES:
             self.nodes_by_mac.pop(dev.address, None)
             # deviceStopComm also comes for a props change, a deletion and the
@@ -3295,7 +4816,8 @@ class Plugin(indigo.PluginBase):
         deviceClass, speedLevels, visualMin/Max, supportedModes) are
         informational and don't justify a restart.
         """
-        keys = ("address", "hostname", "ip", "port", "encryptionKey")
+        keys = ("address", "hostname", "ip", "port", "encryptionKey",
+                "forwardLogs", "nodeLogLevel")
         return any(oldDevice.pluginProps.get(k) != newDevice.pluginProps.get(k) for k in keys)
 
     # --------------------------------------------------------
@@ -3323,6 +4845,7 @@ class Plugin(indigo.PluginBase):
         old_default_key             = self.default_encryption_key
         self.default_encryption_key = self._resolve_default_key(valuesDict)
         self.auto_create_nodes      = as_bool(valuesDict.get("autoCreateDevices", True), True)
+        self.create_entity_devices  = as_bool(valuesDict.get("createEntityDevices", True), True)
         self.voltage_deadband       = parse_deadband(valuesDict.get("voltageDeadband", DEFAULT_VOLTAGE_DEADBAND))
         self._apply_log_level(valuesDict.get("logLevel", "INFO"))
 

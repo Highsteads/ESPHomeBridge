@@ -16,6 +16,13 @@
         <Label>Untick to keep discovery running without creating anything. Devices you have already added keep working.</Label>
     </Field>
 
+    <Field id="createEntityDevices" type="checkbox" defaultValue="true">
+        <Label>Make a device for every further control:</Label>
+    </Field>
+    <Field id="label_createEntityDevices_info" type="label">
+        <Label>A node's main control is its own device. Each further switch, light, fan, cover, lock, valve, siren, alarm panel or media player gets a device too, grouped with it. Settings entities and a plug's status light do not. A device you delete is not made again unless you use the menu item Make Devices for Every Control.</Label>
+    </Field>
+
     <Field id="ignoredDevices" type="textfield" defaultValue="">
         <Label>Ignore these devices:</Label>
     </Field>

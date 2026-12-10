@@ -10,8 +10,9 @@
 # Date:        23-09-2026
 # Version:     1.0
 
-import aioesphomeapi
 import pytest
+
+aioesphomeapi = pytest.importorskip("aioesphomeapi")
 
 VOLT = {"unit": "V", "kind": "sensor"}
 

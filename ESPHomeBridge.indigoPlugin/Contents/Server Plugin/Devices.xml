@@ -47,6 +47,22 @@
             <Field id="esphomeVersion" type="textfield" readonly="true" defaultValue="">
                 <Label>ESPHome Version:</Label>
             </Field>
+            <Field id="sepLogs" type="separator"/>
+            <Field id="forwardLogs" type="checkbox" defaultValue="false"><Label>Forward this node's log:</Label></Field>
+            <Field id="nodeLogLevel" type="menu" defaultValue="warning" visibleBindingId="forwardLogs" visibleBindingValue="true">
+                <Label>Lines at this level and above:</Label>
+                <List>
+                    <Option value="error">Errors</Option>
+                    <Option value="warning">Warnings</Option>
+                    <Option value="info">Info (and the settings printed at start-up)</Option>
+                    <Option value="debug">Debug (a lot)</Option>
+                </List>
+            </Field>
+            <Field id="forwardLogsHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Shows the node's own log lines in Indigo's event log, named after this device. The node's errors appear as Indigo errors and its warnings as warnings. Off by default.</Label>
+            </Field>
+            <Field id="nodeActions" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityDevicesMade" type="textfield" hidden="true" defaultValue=""/>
             <Field id="entityKeyMap" type="textfield" hidden="true" defaultValue=""/>
         </ConfigUI>
         <States>
@@ -93,6 +109,22 @@
             <Field id="unit" type="textfield" readonly="true" defaultValue=""><Label>Headline Unit:</Label></Field>
             <Field id="SupportsSensorValue" type="checkbox" hidden="true" defaultValue="true"/>
             <Field id="SupportsOnState" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="sepLogs" type="separator"/>
+            <Field id="forwardLogs" type="checkbox" defaultValue="false"><Label>Forward this node's log:</Label></Field>
+            <Field id="nodeLogLevel" type="menu" defaultValue="warning" visibleBindingId="forwardLogs" visibleBindingValue="true">
+                <Label>Lines at this level and above:</Label>
+                <List>
+                    <Option value="error">Errors</Option>
+                    <Option value="warning">Warnings</Option>
+                    <Option value="info">Info (and the settings printed at start-up)</Option>
+                    <Option value="debug">Debug (a lot)</Option>
+                </List>
+            </Field>
+            <Field id="forwardLogsHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Shows the node's own log lines in Indigo's event log, named after this device. The node's errors appear as Indigo errors and its warnings as warnings. Off by default.</Label>
+            </Field>
+            <Field id="nodeActions" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityDevicesMade" type="textfield" hidden="true" defaultValue=""/>
             <Field id="entityKeyMap" type="textfield" hidden="true" defaultValue=""/>
         </ConfigUI>
         <States>
@@ -130,6 +162,22 @@
             </Field>
             <Field id="boardModel" type="textfield" readonly="true" defaultValue=""><Label>Board:</Label></Field>
             <Field id="esphomeVersion" type="textfield" readonly="true" defaultValue=""><Label>ESPHome Version:</Label></Field>
+            <Field id="sepLogs" type="separator"/>
+            <Field id="forwardLogs" type="checkbox" defaultValue="false"><Label>Forward this node's log:</Label></Field>
+            <Field id="nodeLogLevel" type="menu" defaultValue="warning" visibleBindingId="forwardLogs" visibleBindingValue="true">
+                <Label>Lines at this level and above:</Label>
+                <List>
+                    <Option value="error">Errors</Option>
+                    <Option value="warning">Warnings</Option>
+                    <Option value="info">Info (and the settings printed at start-up)</Option>
+                    <Option value="debug">Debug (a lot)</Option>
+                </List>
+            </Field>
+            <Field id="forwardLogsHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Shows the node's own log lines in Indigo's event log, named after this device. The node's errors appear as Indigo errors and its warnings as warnings. Off by default.</Label>
+            </Field>
+            <Field id="nodeActions" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityDevicesMade" type="textfield" hidden="true" defaultValue=""/>
             <Field id="entityKeyMap" type="textfield" hidden="true" defaultValue=""/>
         </ConfigUI>
         <States>
@@ -170,6 +218,22 @@
             <Field id="SupportsRGB" type="checkbox" hidden="true" defaultValue="false"/>
             <Field id="SupportsWhite" type="checkbox" hidden="true" defaultValue="false"/>
             <Field id="SupportsWhiteTemperature" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="sepLogs" type="separator"/>
+            <Field id="forwardLogs" type="checkbox" defaultValue="false"><Label>Forward this node's log:</Label></Field>
+            <Field id="nodeLogLevel" type="menu" defaultValue="warning" visibleBindingId="forwardLogs" visibleBindingValue="true">
+                <Label>Lines at this level and above:</Label>
+                <List>
+                    <Option value="error">Errors</Option>
+                    <Option value="warning">Warnings</Option>
+                    <Option value="info">Info (and the settings printed at start-up)</Option>
+                    <Option value="debug">Debug (a lot)</Option>
+                </List>
+            </Field>
+            <Field id="forwardLogsHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Shows the node's own log lines in Indigo's event log, named after this device. The node's errors appear as Indigo errors and its warnings as warnings. Off by default.</Label>
+            </Field>
+            <Field id="nodeActions" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityDevicesMade" type="textfield" hidden="true" defaultValue=""/>
             <Field id="entityKeyMap" type="textfield" hidden="true" defaultValue=""/>
         </ConfigUI>
         <States>
@@ -196,6 +260,22 @@
             <Field id="speedLevels" type="textfield" readonly="true" defaultValue="0"><Label>Speed Levels:</Label></Field>
             <Field id="supportsOscillation" type="checkbox" hidden="true" defaultValue="false"/>
             <Field id="supportsDirection" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="sepLogs" type="separator"/>
+            <Field id="forwardLogs" type="checkbox" defaultValue="false"><Label>Forward this node's log:</Label></Field>
+            <Field id="nodeLogLevel" type="menu" defaultValue="warning" visibleBindingId="forwardLogs" visibleBindingValue="true">
+                <Label>Lines at this level and above:</Label>
+                <List>
+                    <Option value="error">Errors</Option>
+                    <Option value="warning">Warnings</Option>
+                    <Option value="info">Info (and the settings printed at start-up)</Option>
+                    <Option value="debug">Debug (a lot)</Option>
+                </List>
+            </Field>
+            <Field id="forwardLogsHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Shows the node's own log lines in Indigo's event log, named after this device. The node's errors appear as Indigo errors and its warnings as warnings. Off by default.</Label>
+            </Field>
+            <Field id="nodeActions" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityDevicesMade" type="textfield" hidden="true" defaultValue=""/>
             <Field id="entityKeyMap" type="textfield" hidden="true" defaultValue=""/>
         </ConfigUI>
         <States>
@@ -222,7 +302,24 @@
             <Field id="esphomeVersion" type="textfield" readonly="true" defaultValue=""><Label>ESPHome Version:</Label></Field>
             <Field id="supportsPosition" type="checkbox" hidden="true" defaultValue="true"/>
             <Field id="supportsTilt" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="supportsStop" type="checkbox" hidden="true" defaultValue="false"/>
             <Field id="deviceClass" type="textfield" readonly="true" defaultValue=""><Label>Device Class:</Label></Field>
+            <Field id="sepLogs" type="separator"/>
+            <Field id="forwardLogs" type="checkbox" defaultValue="false"><Label>Forward this node's log:</Label></Field>
+            <Field id="nodeLogLevel" type="menu" defaultValue="warning" visibleBindingId="forwardLogs" visibleBindingValue="true">
+                <Label>Lines at this level and above:</Label>
+                <List>
+                    <Option value="error">Errors</Option>
+                    <Option value="warning">Warnings</Option>
+                    <Option value="info">Info (and the settings printed at start-up)</Option>
+                    <Option value="debug">Debug (a lot)</Option>
+                </List>
+            </Field>
+            <Field id="forwardLogsHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Shows the node's own log lines in Indigo's event log, named after this device. The node's errors appear as Indigo errors and its warnings as warnings. Off by default.</Label>
+            </Field>
+            <Field id="nodeActions" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityDevicesMade" type="textfield" hidden="true" defaultValue=""/>
             <Field id="entityKeyMap" type="textfield" hidden="true" defaultValue=""/>
         </ConfigUI>
         <States>
@@ -257,6 +354,22 @@
             <Field id="SupportsHeatSetpoint" type="checkbox" hidden="true" defaultValue="true"/>
             <Field id="SupportsCoolSetpoint" type="checkbox" hidden="true" defaultValue="true"/>
             <Field id="ShowCoolHeatEquipmentStateUI" type="checkbox" hidden="true" defaultValue="true"/>
+            <Field id="sepLogs" type="separator"/>
+            <Field id="forwardLogs" type="checkbox" defaultValue="false"><Label>Forward this node's log:</Label></Field>
+            <Field id="nodeLogLevel" type="menu" defaultValue="warning" visibleBindingId="forwardLogs" visibleBindingValue="true">
+                <Label>Lines at this level and above:</Label>
+                <List>
+                    <Option value="error">Errors</Option>
+                    <Option value="warning">Warnings</Option>
+                    <Option value="info">Info (and the settings printed at start-up)</Option>
+                    <Option value="debug">Debug (a lot)</Option>
+                </List>
+            </Field>
+            <Field id="forwardLogsHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Shows the node's own log lines in Indigo's event log, named after this device. The node's errors appear as Indigo errors and its warnings as warnings. Off by default.</Label>
+            </Field>
+            <Field id="nodeActions" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityDevicesMade" type="textfield" hidden="true" defaultValue=""/>
             <Field id="entityKeyMap" type="textfield" hidden="true" defaultValue=""/>
         </ConfigUI>
         <States>
@@ -284,6 +397,22 @@
             <Field id="esphomeVersion" type="textfield" readonly="true" defaultValue=""><Label>ESPHome Version:</Label></Field>
             <Field id="supportsOpen" type="checkbox" hidden="true" defaultValue="false"/>
             <Field id="requiresCode" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="sepLogs" type="separator"/>
+            <Field id="forwardLogs" type="checkbox" defaultValue="false"><Label>Forward this node's log:</Label></Field>
+            <Field id="nodeLogLevel" type="menu" defaultValue="warning" visibleBindingId="forwardLogs" visibleBindingValue="true">
+                <Label>Lines at this level and above:</Label>
+                <List>
+                    <Option value="error">Errors</Option>
+                    <Option value="warning">Warnings</Option>
+                    <Option value="info">Info (and the settings printed at start-up)</Option>
+                    <Option value="debug">Debug (a lot)</Option>
+                </List>
+            </Field>
+            <Field id="forwardLogsHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Shows the node's own log lines in Indigo's event log, named after this device. The node's errors appear as Indigo errors and its warnings as warnings. Off by default.</Label>
+            </Field>
+            <Field id="nodeActions" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityDevicesMade" type="textfield" hidden="true" defaultValue=""/>
             <Field id="entityKeyMap" type="textfield" hidden="true" defaultValue=""/>
         </ConfigUI>
         <States>
@@ -291,6 +420,245 @@
             <State id="status"><ValueType>String</ValueType><TriggerLabel>Status Changed</TriggerLabel><ControlPageLabel>Status</ControlPageLabel></State>
             <State id="lockState"><ValueType>String</ValueType><TriggerLabel>Lock State Changed</TriggerLabel><ControlPageLabel>Lock State</ControlPageLabel></State>
             <State id="lastSeen"><ValueType>String</ValueType><TriggerLabel>Last Seen Changed</TriggerLabel><ControlPageLabel>Last Seen</ControlPageLabel></State>
+        </States>
+    </Device>
+
+    <!-- ============================================================
+         esphomeEntitySwitch - v0.11.0 entity device: one further control on a node
+         ============================================================ -->
+    <Device type="relay" id="esphomeEntitySwitch">
+        <Name>ESPHome Switch</Name>
+        <ConfigUI>
+            <Field id="entityInfo" type="label">
+                <Label>One control on an ESPHome node, made by the plugin. Its node device holds the connection settings.</Label>
+            </Field>
+            <Field id="nodeMac" type="textfield" readonly="true" defaultValue=""><Label>Node MAC Address:</Label></Field>
+            <Field id="entityName" type="textfield" readonly="true" defaultValue=""><Label>Entity:</Label></Field>
+            <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="objectId" type="textfield" hidden="true" defaultValue=""/>
+        </ConfigUI>
+        <States>
+            <State id="connected"><ValueType>Boolean</ValueType><TriggerLabel>Connected Changed</TriggerLabel><ControlPageLabel>Connected</ControlPageLabel></State>
+        </States>
+    </Device>
+
+    <!-- ============================================================
+         esphomeEntityLight - v0.11.0 entity device: one further control on a node
+         ============================================================ -->
+    <Device type="dimmer" id="esphomeEntityLight">
+        <Name>ESPHome Light</Name>
+        <ConfigUI>
+            <Field id="entityInfo" type="label">
+                <Label>One control on an ESPHome node, made by the plugin. Its node device holds the connection settings.</Label>
+            </Field>
+            <Field id="nodeMac" type="textfield" readonly="true" defaultValue=""><Label>Node MAC Address:</Label></Field>
+            <Field id="entityName" type="textfield" readonly="true" defaultValue=""><Label>Entity:</Label></Field>
+            <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="objectId" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="SupportsColor" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="SupportsRGB" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="SupportsWhite" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="SupportsWhiteTemperature" type="checkbox" hidden="true" defaultValue="false"/>
+        </ConfigUI>
+        <States>
+            <State id="connected"><ValueType>Boolean</ValueType><TriggerLabel>Connected Changed</TriggerLabel><ControlPageLabel>Connected</ControlPageLabel></State>
+            <State id="colorTemp"><ValueType>Integer</ValueType><TriggerLabel>Color Temp Changed</TriggerLabel><ControlPageLabel>Color Temp</ControlPageLabel></State>
+        </States>
+    </Device>
+
+    <!-- ============================================================
+         esphomeEntityFan - v0.11.0 entity device: one further control on a node
+         ============================================================ -->
+    <Device type="dimmer" id="esphomeEntityFan">
+        <Name>ESPHome Fan</Name>
+        <ConfigUI>
+            <Field id="entityInfo" type="label">
+                <Label>One control on an ESPHome node, made by the plugin. Its node device holds the connection settings.</Label>
+            </Field>
+            <Field id="nodeMac" type="textfield" readonly="true" defaultValue=""><Label>Node MAC Address:</Label></Field>
+            <Field id="entityName" type="textfield" readonly="true" defaultValue=""><Label>Entity:</Label></Field>
+            <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="objectId" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="speedLevels" type="textfield" readonly="true" defaultValue="0"><Label>Speed Levels:</Label></Field>
+            <Field id="supportsOscillation" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="supportsDirection" type="checkbox" hidden="true" defaultValue="false"/>
+        </ConfigUI>
+        <States>
+            <State id="connected"><ValueType>Boolean</ValueType><TriggerLabel>Connected Changed</TriggerLabel><ControlPageLabel>Connected</ControlPageLabel></State>
+            <State id="oscillating"><ValueType>Boolean</ValueType><TriggerLabel>Oscillating Changed</TriggerLabel><ControlPageLabel>Oscillating</ControlPageLabel></State>
+            <State id="direction"><ValueType>String</ValueType><TriggerLabel>Direction Changed</TriggerLabel><ControlPageLabel>Direction</ControlPageLabel></State>
+        </States>
+    </Device>
+
+    <!-- ============================================================
+         esphomeEntityCover - v0.11.0 entity device: one further control on a node
+         ============================================================ -->
+    <Device type="dimmer" id="esphomeEntityCover">
+        <Name>ESPHome Cover</Name>
+        <ConfigUI>
+            <Field id="entityInfo" type="label">
+                <Label>One control on an ESPHome node, made by the plugin. Its node device holds the connection settings.</Label>
+            </Field>
+            <Field id="nodeMac" type="textfield" readonly="true" defaultValue=""><Label>Node MAC Address:</Label></Field>
+            <Field id="entityName" type="textfield" readonly="true" defaultValue=""><Label>Entity:</Label></Field>
+            <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="objectId" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="supportsPosition" type="checkbox" hidden="true" defaultValue="true"/>
+            <Field id="supportsTilt" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="supportsStop" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="deviceClass" type="textfield" readonly="true" defaultValue=""><Label>Device Class:</Label></Field>
+        </ConfigUI>
+        <States>
+            <State id="connected"><ValueType>Boolean</ValueType><TriggerLabel>Connected Changed</TriggerLabel><ControlPageLabel>Connected</ControlPageLabel></State>
+            <State id="currentOperation"><ValueType>String</ValueType><TriggerLabel>Operation Changed</TriggerLabel><ControlPageLabel>Operation</ControlPageLabel></State>
+        </States>
+    </Device>
+
+    <!-- ============================================================
+         esphomeEntityLock - v0.11.0 entity device: one further control on a node
+         ============================================================ -->
+    <Device type="relay" id="esphomeEntityLock">
+        <Name>ESPHome Lock</Name>
+        <ConfigUI>
+            <Field id="entityInfo" type="label">
+                <Label>One control on an ESPHome node, made by the plugin. Its node device holds the connection settings.</Label>
+            </Field>
+            <Field id="nodeMac" type="textfield" readonly="true" defaultValue=""><Label>Node MAC Address:</Label></Field>
+            <Field id="entityName" type="textfield" readonly="true" defaultValue=""><Label>Entity:</Label></Field>
+            <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="objectId" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="supportsOpen" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="requiresCode" type="checkbox" hidden="true" defaultValue="false"/>
+        </ConfigUI>
+        <States>
+            <State id="connected"><ValueType>Boolean</ValueType><TriggerLabel>Connected Changed</TriggerLabel><ControlPageLabel>Connected</ControlPageLabel></State>
+            <State id="lockState"><ValueType>String</ValueType><TriggerLabel>Lock State Changed</TriggerLabel><ControlPageLabel>Lock State</ControlPageLabel></State>
+        </States>
+    </Device>
+
+    <!-- ============================================================
+         esphomeEntityClimate - v0.11.0 entity device: one further control on a node
+         ============================================================ -->
+    <Device type="thermostat" id="esphomeEntityClimate">
+        <Name>ESPHome Climate</Name>
+        <ConfigUI>
+            <Field id="entityInfo" type="label">
+                <Label>One control on an ESPHome node, made by the plugin. Its node device holds the connection settings.</Label>
+            </Field>
+            <Field id="nodeMac" type="textfield" readonly="true" defaultValue=""><Label>Node MAC Address:</Label></Field>
+            <Field id="entityName" type="textfield" readonly="true" defaultValue=""><Label>Entity:</Label></Field>
+            <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="objectId" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="visualMin" type="textfield" readonly="true" defaultValue="0"><Label>Min Temperature:</Label></Field>
+            <Field id="visualMax" type="textfield" readonly="true" defaultValue="0"><Label>Max Temperature:</Label></Field>
+            <Field id="supportedModes" type="textfield" readonly="true" defaultValue=""><Label>Supported Modes:</Label></Field>
+            <Field id="twoPoint" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="NumTemperatureInputs" type="textfield" hidden="true" defaultValue="1"/>
+            <Field id="NumHumidityInputs" type="textfield" hidden="true" defaultValue="0"/>
+            <Field id="SupportsHvacOperationMode" type="checkbox" hidden="true" defaultValue="true"/>
+            <Field id="SupportsHvacFanMode" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="SupportsHeatSetpoint" type="checkbox" hidden="true" defaultValue="true"/>
+            <Field id="SupportsCoolSetpoint" type="checkbox" hidden="true" defaultValue="true"/>
+            <Field id="ShowCoolHeatEquipmentStateUI" type="checkbox" hidden="true" defaultValue="true"/>
+        </ConfigUI>
+        <States>
+            <State id="connected"><ValueType>Boolean</ValueType><TriggerLabel>Connected Changed</TriggerLabel><ControlPageLabel>Connected</ControlPageLabel></State>
+            <State id="action"><ValueType>String</ValueType><TriggerLabel>HVAC Action Changed</TriggerLabel><ControlPageLabel>HVAC Action</ControlPageLabel></State>
+            <State id="preset"><ValueType>String</ValueType><TriggerLabel>Preset Changed</TriggerLabel><ControlPageLabel>Preset</ControlPageLabel></State>
+        </States>
+    </Device>
+
+    <!-- ============================================================
+         esphomeEntityValve - v0.11.0 entity device: one further control on a node
+         ============================================================ -->
+    <Device type="dimmer" id="esphomeEntityValve">
+        <Name>ESPHome Valve</Name>
+        <ConfigUI>
+            <Field id="entityInfo" type="label">
+                <Label>One control on an ESPHome node, made by the plugin. Its node device holds the connection settings.</Label>
+            </Field>
+            <Field id="nodeMac" type="textfield" readonly="true" defaultValue=""><Label>Node MAC Address:</Label></Field>
+            <Field id="entityName" type="textfield" readonly="true" defaultValue=""><Label>Entity:</Label></Field>
+            <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="objectId" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="supportsPosition" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="supportsStop" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="deviceClass" type="textfield" readonly="true" defaultValue=""><Label>Device Class:</Label></Field>
+        </ConfigUI>
+        <States>
+            <State id="connected"><ValueType>Boolean</ValueType><TriggerLabel>Connected Changed</TriggerLabel><ControlPageLabel>Connected</ControlPageLabel></State>
+            <State id="currentOperation"><ValueType>String</ValueType><TriggerLabel>Operation Changed</TriggerLabel><ControlPageLabel>Operation</ControlPageLabel></State>
+        </States>
+    </Device>
+
+    <!-- ============================================================
+         esphomeEntitySiren - v0.11.0 entity device: one further control on a node
+         ============================================================ -->
+    <Device type="relay" id="esphomeEntitySiren">
+        <Name>ESPHome Siren</Name>
+        <ConfigUI>
+            <Field id="entityInfo" type="label">
+                <Label>One control on an ESPHome node, made by the plugin. Its node device holds the connection settings.</Label>
+            </Field>
+            <Field id="nodeMac" type="textfield" readonly="true" defaultValue=""><Label>Node MAC Address:</Label></Field>
+            <Field id="entityName" type="textfield" readonly="true" defaultValue=""><Label>Entity:</Label></Field>
+            <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="objectId" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="tones" type="textfield" readonly="true" defaultValue=""><Label>Tones:</Label></Field>
+            <Field id="supportsVolume" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="supportsDuration" type="checkbox" hidden="true" defaultValue="false"/>
+        </ConfigUI>
+        <States>
+            <State id="connected"><ValueType>Boolean</ValueType><TriggerLabel>Connected Changed</TriggerLabel><ControlPageLabel>Connected</ControlPageLabel></State>
+        </States>
+    </Device>
+
+    <!-- ============================================================
+         esphomeEntityAlarmPanel - v0.11.0 entity device: one further control on a node
+         ============================================================ -->
+    <Device type="custom" id="esphomeEntityAlarmPanel">
+        <Name>ESPHome Alarm Panel</Name>
+        <ConfigUI>
+            <Field id="entityInfo" type="label">
+                <Label>One control on an ESPHome node, made by the plugin. Its node device holds the connection settings.</Label>
+            </Field>
+            <Field id="nodeMac" type="textfield" readonly="true" defaultValue=""><Label>Node MAC Address:</Label></Field>
+            <Field id="entityName" type="textfield" readonly="true" defaultValue=""><Label>Entity:</Label></Field>
+            <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="objectId" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="requiresCode" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="requiresCodeToArm" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="supportedFeatures" type="textfield" hidden="true" defaultValue="0"/>
+        </ConfigUI>
+        <States>
+            <State id="connected"><ValueType>Boolean</ValueType><TriggerLabel>Connected Changed</TriggerLabel><ControlPageLabel>Connected</ControlPageLabel></State>
+            <State id="alarmState"><ValueType>String</ValueType><TriggerLabel>Alarm State Changed</TriggerLabel><ControlPageLabel>Alarm State</ControlPageLabel></State>
+            <State id="armed"><ValueType>Boolean</ValueType><TriggerLabel>Armed Changed</TriggerLabel><ControlPageLabel>Armed</ControlPageLabel></State>
+            <State id="triggered"><ValueType>Boolean</ValueType><TriggerLabel>Triggered Changed</TriggerLabel><ControlPageLabel>Triggered</ControlPageLabel></State>
+        </States>
+        <UiDisplayStateId>alarmState</UiDisplayStateId>
+    </Device>
+
+    <!-- ============================================================
+         esphomeEntityMediaPlayer - v0.11.0 entity device: one further control on a node
+         ============================================================ -->
+    <Device type="relay" id="esphomeEntityMediaPlayer">
+        <Name>ESPHome Media Player</Name>
+        <ConfigUI>
+            <Field id="entityInfo" type="label">
+                <Label>One control on an ESPHome node, made by the plugin. Its node device holds the connection settings.</Label>
+            </Field>
+            <Field id="nodeMac" type="textfield" readonly="true" defaultValue=""><Label>Node MAC Address:</Label></Field>
+            <Field id="entityName" type="textfield" readonly="true" defaultValue=""><Label>Entity:</Label></Field>
+            <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="objectId" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="supportsPause" type="checkbox" hidden="true" defaultValue="false"/>
+        </ConfigUI>
+        <States>
+            <State id="connected"><ValueType>Boolean</ValueType><TriggerLabel>Connected Changed</TriggerLabel><ControlPageLabel>Connected</ControlPageLabel></State>
+            <State id="playerState"><ValueType>String</ValueType><TriggerLabel>Player State Changed</TriggerLabel><ControlPageLabel>Player State</ControlPageLabel></State>
+            <State id="volume"><ValueType>Integer</ValueType><TriggerLabel>Volume Changed</TriggerLabel><ControlPageLabel>Volume</ControlPageLabel></State>
+            <State id="muted"><ValueType>Boolean</ValueType><TriggerLabel>Muted Changed</TriggerLabel><ControlPageLabel>Muted</ControlPageLabel></State>
         </States>
     </Device>
 

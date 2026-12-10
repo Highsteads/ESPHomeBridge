@@ -12,6 +12,7 @@ Open these with **Plugins → ESPHome Bridge → Configure**. They apply to ever
 | Setting | What it does |
 |---|---|
 | **Auto-create Indigo devices on discovery** | Ticked, the plugin makes an Indigo device for each ESPHome device it finds, and brings it up to date each time it connects. Unticked, it still finds devices and connects to them, but makes nothing new. Ticked to start with. |
+| **Make a device for every further control** | Ticked, each further switch, light, fan, blind, thermostat, lock, valve, siren, alarm panel or media player on a device gets an Indigo device of its own, grouped with the device. Unticked, they stay states on the device. Ticked to start with. The [Your devices](devices.md) page says more. |
 | **Ignore these devices** | Things on your network that announce themselves as ESPHome devices but are not, such as a SMLIGHT Zigbee coordinator. List their MAC addresses, network names or network addresses, separated by commas or spaces. The plugin never connects to anything listed and never warns about it. **List Discovered Devices** in the Plugins menu shows each one's MAC address. If an ignored device also has an Indigo device, the ignore list wins, the Indigo device stays disconnected, and the Event Log says so once. |
 | **Default API Encryption Key** | The encryption key for any device that has none of its own in its settings. Paste it from the `key:` line under `api:` and `encryption:` in the device's ESPHome configuration. Leave it blank if your devices have no key. |
 | **Ignore voltage changes smaller than (V)** | A reading in volts only changes in Indigo when it moves by at least this much from the last value recorded. It is 0.5 to start with. Set 0 to record every reading. It has to be a number, 0 or more. [How it works](how-it-works.md) explains why it is there. |
@@ -33,6 +34,8 @@ Open these by double-clicking an ESPHome device in Indigo. The plugin fills most
 | **Hostname**, **IP Address**, **API Port** | The device's name and network address, and the port it listens on, 6053 unless its configuration says otherwise. The plugin fills these in from the device's announcement, and always connects to the address the device announces, so there is no need to change them. |
 | **API Encryption Key (Base64)** | This device's own encryption key, which it uses instead of the default. Leave it blank for a device with no key, or one that uses the default. If the device was waiting for a key, saving one here makes the plugin connect straight away. |
 | **Board** and **ESPHome Version** | The board the device runs on and the version of ESPHome on it. For information only. |
+| **Forward this node's log** | Copies the device's own log lines into Indigo's Event Log, each starting with the device's name. Off to start with. Built from the documents, not yet proven. |
+| **Lines at this level and above** | **Errors**, **Warnings** (warnings and errors, the default), **Info** (adds the settings the device prints when it starts) or **Debug**. A busy device at **Debug** writes a great many lines. |
 
 Some kinds of device show a little more, also for information only:
 

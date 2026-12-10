@@ -55,4 +55,187 @@
         </ConfigUI>
     </Action>
 
+    <!-- ============================================================
+         v0.11.0
+         ============================================================ -->
+
+    <Action id="sep_v011" isSeparator="true"/>
+
+    <Action id="runNodeAction" deviceFilter="self">
+        <Name>Run Node Action</Name>
+        <CallbackMethod>actionRunNodeAction</CallbackMethod>
+        <ConfigUI>
+            <Field id="nodeAction" type="menu">
+                <Label>Node action:</Label>
+                <List class="self" method="getNodeActions" filter=""/>
+                <CallbackMethod>nodeActionChosen</CallbackMethod>
+            </Field>
+            <Field id="argsHelp" type="textfield" readonly="true" defaultValue="">
+                <Label>It takes:</Label>
+            </Field>
+            <Field id="arguments" type="textfield" defaultValue="">
+                <Label>Arguments:</Label>
+            </Field>
+            <Field id="argumentsHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Give each argument as name=value, with a semicolon between them, for example: tone=beep; seconds=5. A list takes values separated by commas. Indigo substitutions such as %%v:12345%% work here. The list of actions comes from the node's YAML (api: actions:) and is kept up to date each time the node connects.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
+    <Action id="controlEntity" deviceFilter="self">
+        <Name>Control an Entity on the Node</Name>
+        <CallbackMethod>actionControlEntity</CallbackMethod>
+        <ConfigUI>
+            <Field id="entityStateId" type="menu">
+                <Label>Entity:</Label>
+                <List class="self" method="getControllableEntities" filter=""/>
+            </Field>
+            <Field id="operation" type="menu" defaultValue="on">
+                <Label>Do this:</Label>
+                <List>
+                    <Option value="on">Turn on (open, lock, play)</Option>
+                    <Option value="off">Turn off (close, unlock, pause)</Option>
+                    <Option value="toggle">Toggle</Option>
+                    <Option value="stop">Stop (covers, valves, media players)</Option>
+                    <Option value="level">Set level</Option>
+                </List>
+            </Field>
+            <Field id="level" type="textfield" defaultValue="100" visibleBindingId="operation" visibleBindingValue="level">
+                <Label>Level (0 to 100):</Label>
+            </Field>
+            <Field id="controlHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Reaches every switch, light, fan, cover, lock, valve, siren and media player on the node, including settings entities that have no device of their own. Level is brightness, fan speed, position or volume.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
+    <Action id="stopMotion" deviceFilter="self">
+        <Name>Stop Cover or Valve</Name>
+        <CallbackMethod>actionStop</CallbackMethod>
+    </Action>
+
+    <Action id="setTextValue" deviceFilter="self">
+        <Name>Set Text Entity</Name>
+        <CallbackMethod>actionSetTextValue</CallbackMethod>
+        <ConfigUI>
+            <Field id="entityStateId" type="menu">
+                <Label>Text entity:</Label>
+                <List class="self" method="getTextEntities" filter=""/>
+            </Field>
+            <Field id="value" type="textfield" defaultValue="">
+                <Label>Text:</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
+    <Action id="setDateTimeValue" deviceFilter="self">
+        <Name>Set Date or Time Entity</Name>
+        <CallbackMethod>actionSetDateTimeValue</CallbackMethod>
+        <ConfigUI>
+            <Field id="entityStateId" type="menu">
+                <Label>Date or time entity:</Label>
+                <List class="self" method="getDateTimeEntities" filter=""/>
+            </Field>
+            <Field id="value" type="textfield" defaultValue="">
+                <Label>Value:</Label>
+            </Field>
+            <Field id="valueHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>A date as 2026-12-25, a time as 07:30 or 07:30:15, a date and time as 2026-12-25 07:30. Times are local.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
+    <Action id="updateEntity" deviceFilter="self">
+        <Name>Install Firmware Update (update entity)</Name>
+        <CallbackMethod>actionUpdateEntity</CallbackMethod>
+        <ConfigUI>
+            <Field id="entityStateId" type="menu">
+                <Label>Update entity:</Label>
+                <List class="self" method="getUpdateEntities" filter=""/>
+            </Field>
+            <Field id="command" type="menu" defaultValue="install">
+                <Label>Do this:</Label>
+                <List>
+                    <Option value="install">Install the update</Option>
+                    <Option value="check">Check for an update</Option>
+                </List>
+            </Field>
+        </ConfigUI>
+    </Action>
+
+    <Action id="soundSiren" deviceFilter="self.esphomeEntitySiren">
+        <Name>Sound Siren</Name>
+        <CallbackMethod>actionSoundSiren</CallbackMethod>
+        <ConfigUI>
+            <Field id="tone" type="textfield" defaultValue="">
+                <Label>Tone (blank for the default):</Label>
+            </Field>
+            <Field id="volume" type="textfield" defaultValue="">
+                <Label>Volume, 0 to 100 (blank for the default):</Label>
+            </Field>
+            <Field id="duration" type="textfield" defaultValue="">
+                <Label>Seconds (blank for the default):</Label>
+            </Field>
+            <Field id="sirenHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>The siren's device lists the tones it offers. Volume and seconds are only used by sirens that support them.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
+    <Action id="alarmCommand" deviceFilter="self.esphomeEntityAlarmPanel">
+        <Name>Alarm Panel Command</Name>
+        <CallbackMethod>actionAlarmCommand</CallbackMethod>
+        <ConfigUI>
+            <Field id="command" type="menu" defaultValue="disarm">
+                <Label>Command:</Label>
+                <List>
+                    <Option value="disarm">Disarm</Option>
+                    <Option value="arm_away">Arm away</Option>
+                    <Option value="arm_home">Arm home</Option>
+                    <Option value="arm_night">Arm night</Option>
+                    <Option value="arm_vacation">Arm vacation</Option>
+                    <Option value="arm_custom_bypass">Arm custom bypass</Option>
+                    <Option value="trigger">Trigger the alarm</Option>
+                </List>
+            </Field>
+            <Field id="code" type="textfield" defaultValue="">
+                <Label>Code (if the panel needs one):</Label>
+            </Field>
+            <Field id="codeHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>The code is stored in this action as plain text. An Indigo substitution such as %%v:12345%% keeps it in a variable instead.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
+    <Action id="mediaPlayerCommand" deviceFilter="self.esphomeEntityMediaPlayer">
+        <Name>Media Player Command</Name>
+        <CallbackMethod>actionMediaPlayerCommand</CallbackMethod>
+        <ConfigUI>
+            <Field id="command" type="menu" defaultValue="play">
+                <Label>Command:</Label>
+                <List>
+                    <Option value="play">Play</Option>
+                    <Option value="pause">Pause</Option>
+                    <Option value="stop">Stop</Option>
+                    <Option value="toggle">Play or pause</Option>
+                    <Option value="mute">Mute</Option>
+                    <Option value="unmute">Unmute</Option>
+                    <Option value="volume_up">Volume up</Option>
+                    <Option value="volume_down">Volume down</Option>
+                    <Option value="set_volume">Set volume</Option>
+                    <Option value="play_url">Play a sound or stream from an address</Option>
+                </List>
+            </Field>
+            <Field id="volume" type="textfield" defaultValue="50" visibleBindingId="command" visibleBindingValue="set_volume">
+                <Label>Volume (0 to 100):</Label>
+            </Field>
+            <Field id="mediaUrl" type="textfield" defaultValue="" visibleBindingId="command" visibleBindingValue="play_url">
+                <Label>Address (URL):</Label>
+            </Field>
+            <Field id="announcement" type="checkbox" defaultValue="false" visibleBindingId="command" visibleBindingValue="play_url">
+                <Label>Play as an announcement:</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
 </Actions>

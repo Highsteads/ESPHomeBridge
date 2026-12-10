@@ -21,6 +21,17 @@ Add an action and choose one of these from the ESPHome Bridge actions. Each work
 | **Set Select Entity Option** | Picks an option from a list setting on the device. Choose the setting in **Select Entity** and type the option in **Option**, exactly as the device spells it, capital letters included. If it is not one of the device's options, the Event Log lists the ones it has. |
 | **Press ESPHome Button** | Presses a button the device offers, such as a restart button. Choose it in **Button Entity**. |
 | **Lock - Open (latch release)** | For a lock only. Releases the latch, for a lock that can — an electric door strike, for example — rather than locking or unlocking. |
+| **Run Node Action** | Runs an action written under `api: actions:` in the device's configuration. The list shows each one and what it takes, and **Arguments** takes them as `name=value; name=value`, with commas between the values of a list. Indigo substitutions such as `%%v:12345%%` work. The list is kept from the last time the device connected, so you can build the action while the device is off. |
+| **Control an Entity on the Node** | Turns on, turns off, toggles, stops or sets the level of any switch, light, fan, blind, lock, valve, siren or media player on the device, settings entities included. Level is brightness, fan speed, position or volume. |
+| **Stop Cover or Valve** | Stops a blind or valve where it is, for one that can stop. |
+| **Set Text Entity** | Sets a text entity, within the shortest and longest text it accepts. |
+| **Set Date or Time Entity** | Sets a date (`2026-12-25`), a time (`07:30`) or a date and time (`2026-12-25 07:30`), in local time. |
+| **Install Firmware Update** | Installs the update an update entity offers, or asks it to check for one. |
+| **Sound Siren** | For a siren device. Sounds it, with a tone, volume and number of seconds if you give them. |
+| **Alarm Panel Command** | For an alarm panel device. Disarms, arms (away, home, night, vacation or custom bypass) or triggers it, with a code if it needs one. The code is kept in the action as plain text, so use a variable substitution if that matters. |
+| **Media Player Command** | For a media player device. Play, pause, stop, mute, unmute, volume up or down, set the volume, or play a sound or stream from an address, as an announcement if you like. |
+
+Each of these is built from the ESPHome documents and has not yet been proven on real hardware.
 
 ## Triggers
 
@@ -31,6 +42,11 @@ Create a new trigger, set its type to **ESPHome Bridge**, and pick one of these.
 | **ESPHome Device Came Online** | Each time the plugin connects to a device, including when it reconnects after a drop. |
 | **ESPHome Device Went Offline** | When a working connection to a device drops. |
 | **New ESPHome Device Discovered** | The first time the plugin hears from each device after it starts. It runs for every device each time the plugin or Indigo restarts, not only for devices that are new to you. |
+
+| **Node Event Received** | When an event entity on a device reports, such as a doorbell press or a button's double click. Choose the device and the entity, or any, and type an event type to run only for that one. |
+| **Node Sent a Call** | When a device sends `homeassistant.event` (a tag scan, say) or `homeassistant.action`. Choose the device, the kind of call, and type its name to run only for that one. The plugin never carries out the call itself: your trigger's actions decide what happens. |
+
+The last two are built from the ESPHome documents and have not yet been proven on real hardware.
 
 For the first two, **MAC Address (blank = any)** limits the trigger to one device. Leave it blank for any device, or type the device's MAC address, with or without colons — **List Discovered Devices** in the Plugins menu shows it.
 

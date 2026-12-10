@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 SMHUB_MAC = "62B42C02FE70"
 SMHUB     = {
     "hostname": "rtos-smhub-02fe70", "ip": "192.168.1.172", "port": 6053,
@@ -80,6 +82,7 @@ def test_should_connect_refuses_ignored(plugin):
 
 
 def test_connect_task_exits_immediately_when_ignored(plugin):
+    pytest.importorskip("aioesphomeapi")   # plugin.py imports it before the ignore check
     plugin.discovered[SMHUB_MAC] = dict(SMHUB)
     plugin.ignored_tokens = {SMHUB_MAC}
     asyncio.run(plugin._connect_to_device(SMHUB_MAC))

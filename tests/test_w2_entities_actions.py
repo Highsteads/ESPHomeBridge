@@ -54,7 +54,10 @@ def _client():
 def _connect(plugin, mac=MAC, client=None, states=None):
     client = client or _client()
     plugin.connections[mac] = {"client": client, "info": object(), "entities": {},
-                               "states": dict(states or {}), "services": {}}
+                               # the cache is keyed (kind, key, sub-device) since 0.12.2
+                               "states": {plugin._state_cache_key(st): st
+                                          for st in (states or {}).values()},
+                               "services": {}}
     plugin.async_loop = RunNowLoop()
     return client
 

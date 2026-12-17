@@ -42,7 +42,7 @@ Each reading or control on the ESPHome device becomes a state named after it, so
 | An event entity, such as a doorbell | The last event type it reported, such as `double_click`. The **Node Event Received** trigger fires on each one. |
 | An update entity | A sentence such as "Version 2026.12.0 is available (running 2026.11.2)", and a matching **Available** that is true while an update is waiting. **Install Firmware Update** installs it. |
 
-Every device also has **lastNodeCall** and **lastNodeCallData**, which hold the last `homeassistant.event` or `homeassistant.action` the device sent and what came with it.
+Every device also has **lastNodeCall** and **lastNodeCallData**, which hold the last `homeassistant.event` or `homeassistant.action` the device sent and what came with it. **lastNodeCallData** is JSON with the call's `data`, `data_template` and `variables` as separate entries (since 0.12.0); an empty one is left out.
 
 When a device has nothing to report for a reading — ESPHome's way of saying "no reading" — the plugin leaves the last good value in place rather than writing a blank.
 

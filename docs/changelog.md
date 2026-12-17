@@ -7,6 +7,12 @@ nav_order: 9
 
 The newest version is at the top.
 
+## 0.12.2 — 17 December 2026
+
+Small fixes found when the 0.12.0 changes were checked. A device reached at the address typed in its settings, which the plugin had given up on, is now tried again as soon as it announces itself on the network, rather than an hour later. The plugin now keeps each control's last report apart from a sensor that shares its number, so **Toggle** on a switch goes by the switch and **Send Status Request** shows the switch's own state. Each try at connecting starts without the details of the last one.
+
+For anyone who reads **lastNodeCallData** in a script: since 0.12.0 it holds the call's `data`, `data_template` and `variables` as three separate entries, and leaves out any that are empty.
+
 ## 0.12.1 — 17 December 2026
 
 Fixes an error that 0.12.0 wrote to the Event Log every ten seconds on some systems ("Event.wait() takes 1 positional argument"). The plugin's own stop signal for its network thread shared a name with one the plugin host keeps on every plugin, so the host's was replaced. It now has a name of its own, and a test checks the plugin never reuses that name.

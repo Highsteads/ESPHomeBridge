@@ -458,8 +458,8 @@ def test_status_request_on_an_entity_device_replays_only_its_entity(plugin, fake
     other = _entity_dev(fake_device, indigo_stub, "esphomeEntitySwitch", 4)
     plugin.entity_devs[(MAC, 3)] = dev.id
     plugin.entity_devs[(MAC, 4)] = other.id
-    plugin.connections[MAC]["states"] = {3: api.SwitchState(key=3, state=True),
-                                         4: api.SwitchState(key=4, state=True)}
+    plugin.connections[MAC]["states"] = {("switch", 3, 0): api.SwitchState(key=3, state=True),
+                                         ("switch", 4, 0): api.SwitchState(key=4, state=True)}
     plugin.actionControlDevice(_act(indigo_stub, "RequestStatus"), dev)
     assert dev.states.get("onOffState") is True
     assert "onOffState" not in other.states

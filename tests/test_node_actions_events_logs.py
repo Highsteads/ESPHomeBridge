@@ -231,7 +231,8 @@ def test_a_status_request_never_fires_an_event_again(plugin, fake_device, indigo
                                         entityStateId="any", eventType="")
     plugin._on_entity_state(MAC, model.Event(key=15, event_type="single"))
     assert fired.call_count == 1
-    assert 15 not in plugin.connections[MAC]["states"]     # events are not cached
+    # events are not cached (the cache is keyed (kind, key, sub-device))
+    assert not [k for k in plugin.connections[MAC]["states"] if k[1] == 15]
     plugin._replay_cached_states(MAC, "Hall Node")
     assert fired.call_count == 1
 

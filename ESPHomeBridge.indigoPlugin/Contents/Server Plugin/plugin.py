@@ -4,9 +4,15 @@
 # Description: Indigo bridge for ESPHome devices via the Native API (port 6053).
 #              Auto-discovers via mDNS, connects per device via aioesphomeapi,
 #              maps each ESPHome entity to a native Indigo device.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.8.5-0.12.1)
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.8.5-0.12.2)
 # Date:        17-12-2026
-# Version:     0.12.1
+# Version:     0.12.2
+#
+# v0.12.2 (17-12-2026): fold-ins from the audit of 0.12.0. A node first reached at
+#   the address in its settings that had parked is retried as soon as mDNS finds
+#   it. The states cache is keyed by kind, key and sub-device, so a switch and a
+#   binary sensor sharing a key no longer overwrite each other and Toggle reads
+#   the switch. A connect attempt clears the last attempt's node details first.
 #
 # v0.12.1 (17-12-2026): the asyncio stop signal is self._loop_stop_event. 0.12.0
 #   named it _stop_event, which replaced the plugin host's own stop event of
@@ -183,7 +189,7 @@ except ImportError:
 # ============================================================
 
 PLUGIN_ID      = "com.clives.indigoplugin.esphomebridge"
-PLUGIN_VERSION = "0.12.1"
+PLUGIN_VERSION = "0.12.2"
 
 DEVICE_FOLDER_NAME = "ESPHome"
 
@@ -2056,6 +2062,13 @@ class Plugin(indigo.PluginBase):
                 f"(esphome {props.get('version','?')}, board {props.get('board','?')})"
             )
             self._fire_event("newDeviceDiscovered", mac)
+            # A node first reached at the address in its settings may have
+            # parked because that address was dead. Its first announcement
+            # proves it is alive, so retry it now rather than in an hour.
+            entry = self.parked.get(mac)
+            if (prev is not None and prev.get("source") == "device"
+                    and entry is not None and entry.get("reason") != PARK_NEEDS_KEY):
+                self._unpark(mac, "found by its announcements")
         elif moved:
             # The connect loop reads the discovery entry afresh on every attempt,
             # so a running connection picks the new address up on its next try.
@@ -2432,8 +2445,9 @@ class Plugin(indigo.PluginBase):
             self.connections.pop(mac, None)
             return
 
-        # "states" holds the last state object each entity sent (entity key ->
-        # state), so a Status Request can re-write them without re-subscribing.
+        # "states" holds the last state object each entity sent ((kind, key,
+        # sub-device) -> state), so a Status Request can re-write them without
+        # re-subscribing.
         slot.update({"client": None, "info": None, "entities": {}, "states": {}})
         self.parked.pop(mac, None)
         backoff    = RECONNECT_BACKOFF_INITIAL
@@ -2476,6 +2490,9 @@ class Plugin(indigo.PluginBase):
                 encryption_key, key_source = None, ""
             else:
                 encryption_key, key_source = self._resolve_key(mac, node_dev)
+            # The last attempt's node details go before this one starts: until
+            # this node answers, nothing may read the previous one's as its own.
+            slot["info"] = None
             client = APIClient(
                 d["ip"], d["port"], password=None,
                 noise_psk=encryption_key,
@@ -2839,12 +2856,15 @@ class Plugin(indigo.PluginBase):
             return
         is_event = self._is_event_state(state)
         conn = self.connections.get(mac)
-        if conn is not None and not is_event:
-            conn.setdefault("states", {})[key] = state
         # A key is unique only within one platform, so a binary sensor can
         # share its key with a switch. Match the state's own kind as well, or
         # the sensor's reading landed in the switch's onOffState.
         skind = state_kind(state)
+        if conn is not None and not is_event:
+            # Cached by kind, key and sub-device: keyed by the key alone, a
+            # binary sensor's reading replaced the switch's that shares its key,
+            # and Toggle then read the sensor to choose which way to go.
+            conn.setdefault("states", {})[self._state_cache_key(state, skind)] = state
         dev = self._node_device_for_state(mac)
         if dev is not None:
             em = self._entity_map_of(mac, dev)
@@ -4063,16 +4083,17 @@ class Plugin(indigo.PluginBase):
             return dev
         # Made from the menu after the node's states have gone by: show the
         # entity as it is now rather than Off until it next changes.
-        self._schedule_replay(mac, dev.name, slot)
+        self._schedule_replay(mac, dev.name, slot, kind)
         return dev
 
-    def _schedule_replay(self, mac, name, slot):
-        """Re-apply the cached state of one entity (slot) on the asyncio thread,
-        quietly, when the node is live. Reads only: it never sends a command."""
+    def _schedule_replay(self, mac, name, slot, kind=None):
+        """Re-apply the cached state of one entity (slot, of platform kind) on
+        the asyncio thread, quietly, when the node is live. Reads only: it
+        never sends a command."""
         loop = self.async_loop
         if loop is None or not loop.is_running() or not self._node_is_live(mac):
             return
-        loop.call_soon_threadsafe(self._replay_cached_states, mac, name, slot, True)
+        loop.call_soon_threadsafe(self._replay_cached_states, mac, name, slot, True, kind)
 
     def _find_entity_device(self, mac, key, device_id=0):
         """The enabled entity device for this entity, or None. Cache only: the
@@ -4217,22 +4238,41 @@ class Plugin(indigo.PluginBase):
         """(mac, entity key, kind): _target without the sub-device id."""
         return self._target(dev)[:3]
 
-    def _cached_state(self, mac, key, device_id=0):
-        """The last state object the entity sent, or None."""
+    @staticmethod
+    def _state_cache_key(state, kind=None):
+        """The states cache key for a state packet: (kind, key, sub-device id).
+        kind is "" when the platform is not known."""
+        if kind is None:
+            kind = state_kind(state)
+        try:
+            device_id = int(getattr(state, "device_id", 0) or 0)
+        except (TypeError, ValueError):
+            device_id = 0
+        return (kind or "", int(getattr(state, "key", 0) or 0), device_id)
+
+    def _cached_state(self, mac, key, device_id=0, kind=None):
+        """The last state object the entity sent, or None.
+
+        kind picks the platform; a key is unique only within one. With no kind
+        the one cached state with that key and sub-device is returned, and
+        None when two platforms share the key (it cannot tell which)."""
         states = (self.connections.get(mac) or {}).get("states") or {}
         try:
-            state = states.get(int(key))
+            key = int(key)
+            device_id = int(device_id or 0)
         except (TypeError, ValueError):
             return None
-        if state is None or int(getattr(state, "device_id", 0) or 0) != int(device_id or 0):
-            return None
-        return state
+        if kind:
+            return states.get((kind, key, device_id))
+        found = [st for (k, ky, di), st in list(states.items())
+                 if ky == key and di == device_id]
+        return found[0] if len(found) == 1 else None
 
     def _is_on_now(self, mac, key, kind, device_id=0, fallback=None):
         """Is the entity on? The device's own last report first, and the
         Indigo state (fallback) only when the device has sent nothing. A
         report that says neither (a jammed lock, say) is None: unknown."""
-        state = self._cached_state(mac, key, device_id)
+        state = self._cached_state(mac, key, device_id, kind)
         if state is None:
             return fallback
         return entity_is_on(kind, state)
@@ -4517,9 +4557,10 @@ class Plugin(indigo.PluginBase):
         where every other state write for this node happens.
         """
         only_slot = None
+        only_kind = None
         mac = self._node_mac(dev)
         if dev.deviceTypeId in ENTITY_DEVICE_TYPES:
-            mac, key, _, device_id = self._target(dev)
+            mac, key, only_kind, device_id = self._target(dev)
             only_slot = entity_slot(mac, key, device_id)
         if not self._node_is_live(mac):
             self.logger.warning(f"{dev.name}: not connected to {mac}")
@@ -4529,13 +4570,14 @@ class Plugin(indigo.PluginBase):
         if loop is None or not loop.is_running():
             self.logger.warning(f"{dev.name}: the plugin's connection thread is not running")
             return
-        loop.call_soon_threadsafe(self._replay_cached_states, mac, dev.name, only_slot)
+        loop.call_soon_threadsafe(self._replay_cached_states, mac, dev.name, only_slot,
+                                  False, only_kind)
 
-    def _replay_cached_states(self, mac, name, only_slot=None, quiet=False):
+    def _replay_cached_states(self, mac, name, only_slot=None, quiet=False, kind=None):
         """Re-apply the last state each entity sent (or only the entity in
-        only_slot, from entity_slot()). Runs on the asyncio thread. Writes
-        states only; it never sends a command. quiet: no log line (used when
-        a device is made or re-enabled)."""
+        only_slot, from entity_slot(), of platform kind). Runs on the asyncio
+        thread. Writes states only; it never sends a command. quiet: no log
+        line (used when a device is made or re-enabled)."""
         states = (self.connections.get(mac) or {}).get("states") or {}
         if only_slot is not None:
             if isinstance(only_slot, tuple):
@@ -4543,7 +4585,7 @@ class Plugin(indigo.PluginBase):
                 device_id = only_slot[2] if len(only_slot) > 2 else 0
             else:
                 key, device_id = only_slot, 0
-            state = self._cached_state(mac, key, device_id)
+            state = self._cached_state(mac, key, device_id, kind)
             cached = [state] if state is not None else []
         else:
             cached = list(states.values())
@@ -6107,7 +6149,8 @@ class Plugin(indigo.PluginBase):
                 self._sync_connection_states(dev)
                 # Re-enabled or made while the node is up: show the entity as it
                 # is now (states only, never a command).
-                self._schedule_replay(mac, dev.name, slot)
+                self._schedule_replay(mac, dev.name, slot,
+                                      KIND_FOR_DEVICE_TYPE.get(dev.deviceTypeId))
                 return
             self._refresh_state_list(dev)
             self._sync_connection_states(dev)
@@ -6248,7 +6291,8 @@ class Plugin(indigo.PluginBase):
                             and getattr(survivor, "enabled", True):
                         self._promote(survivor)
                         self.entity_devs[slot] = survivor.id
-                        self._schedule_replay(mac, survivor.name, slot)
+                        self._schedule_replay(mac, survivor.name, slot,
+                                              KIND_FOR_DEVICE_TYPE.get(survivor.deviceTypeId))
             return
         if dev.deviceTypeId in self._OUR_DEVICE_TYPES:
             mac = self._node_mac(dev)

@@ -2,7 +2,7 @@
 
 **Bring your ESPHome plugs, lights and sensors into Indigo, found by themselves and talked to directly over your home network.**
 
-**Version:** 0.12.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2025.2 or later
+**Version:** 0.12.2 | **Author:** CliveS & Claude | **Needs:** Indigo 2025.2 or later
 
 **[Read the full guide](https://highsteads.github.io/ESPHomeBridge/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -60,6 +60,8 @@ I have tested switches, lights, fans, blinds and sensors on Athom smart plugs an
 The [full guide](https://highsteads.github.io/ESPHomeBridge/) goes through each step, explains every setting, and covers what to do if something does not work.
 
 ## What's new
+
+**v0.12.2** — A device first reached at the address typed in its settings, and given up on, is tried again as soon as it announces itself rather than an hour later. **Toggle** on a switch now reads the switch's own last report when a sensor on the same device shares its number.
 
 **v0.12.1** — Fixes an error that 0.12.0 wrote to the Event Log every ten seconds on some systems: the plugin's own stop signal shared a name with one the plugin host keeps.
 

@@ -567,3 +567,125 @@ def test_a_broken_dependency_is_an_error_not_a_traceback(plugin, monkeypatch):
     plugin.startup()
     assert any("half-installed" in m for m in _errors(plugin))
     assert plugin.async_loop is None
+
+
+# -- W2 merge: an address typed in the device's settings, checked by MAC --------
+
+OTHER_MAC_PRETTY = "11:22:33:77:88:99"   # stand-in, another node now at that address
+
+
+def _seed_from_settings(plugin, mac=MAC):
+    """The discovery entry _seed_address_from_props writes for a node mDNS has
+    not seen (source "device"), without going through a fake Indigo device."""
+    entry = _entry()
+    entry["source"] = "device"
+    plugin.discovered[mac] = entry
+
+
+def _watch_node_writes(plugin, monkeypatch):
+    seen = {"ensure": 0, "identity": 0, "entity_states": 0}
+
+    def _count(name, real):
+        def _wrapped(*a, **kw):
+            seen[name] += 1
+            return real(*a, **kw)
+        return _wrapped
+    monkeypatch.setattr(plugin, "_ensure_node_device",
+                        _count("ensure", plugin._ensure_node_device))
+    monkeypatch.setattr(plugin, "_check_node_identity",
+                        _count("identity", plugin._check_node_identity))
+    monkeypatch.setattr(plugin, "_on_entity_state",
+                        _count("entity_states", plugin._on_entity_state))
+    return seen
+
+
+def test_a_settings_address_answered_by_another_node_is_refused(session, plugin_mod,
+                                                               monkeypatch):
+    _seed_from_settings(session)
+
+    async def _other_info(self):
+        return api.DeviceInfo(name="someone-else", mac_address=OTHER_MAC_PRETTY,
+                              esphome_version="2026.11.2", model="esp32dev")
+    monkeypatch.setattr(SessionClient, "device_info", _other_info)
+    seen = _watch_node_writes(session, monkeypatch)
+    _run(session)
+    # An ordinary connection failure: counted, backed off and parked for the
+    # normal hour, never the internal-error path (no retry_after, no ERROR).
+    assert MAC not in session.connections
+    assert MAC in session.parked
+    assert "retry_after" not in session.parked[MAC]
+    assert session.parked[MAC]["reason"] != plugin_mod.PARK_NEEDS_KEY
+    assert len(SessionClient.instances) == plugin_mod.MAX_CONNECT_FAILURES_UNADOPTED
+    assert _errors(session) == [], _errors(session)
+    # Said once as the failure, and named again in the give-up line.
+    refused = [m for m in _warnings(session) if "is 112233778899, not " + MAC in m]
+    assert len([m for m in refused if "connection failed" in m]) == 1, _warnings(session)
+    assert "check the IP address in the device's settings" in refused[0]
+    # Nothing of the other node's reached this one: no device made or updated,
+    # no identity taken, no state written, no command sent.
+    assert seen == {"ensure": 0, "identity": 0, "entity_states": 0}
+    assert SessionClient.commands == []
+
+
+def test_a_settings_address_answered_by_the_right_node_connects(session, monkeypatch):
+    _seed_from_settings(session)
+    seen = _watch_node_writes(session, monkeypatch)
+    calls = {"n": 0}
+    real_connect = SessionClient.connect
+
+    async def _connect(self, login=True):
+        calls["n"] += 1
+        if calls["n"] > 1:
+            raise asyncio.CancelledError
+        return await real_connect(self, login)
+    monkeypatch.setattr(SessionClient, "connect", _connect)
+    _run(session)
+    infos = [r.getMessage() for r in session.log_records if r.levelno == logging.INFO]
+    assert f"Connected to {MAC}" in infos
+    assert any(m.startswith(f"{MAC} (esp-test-66): 2 entities") for m in infos), infos
+    assert seen["ensure"] == 1 and seen["identity"] == 1
+    assert not any("not " + MAC in m for m in _warnings(session))
+    assert _errors(session) == []
+
+
+# -- W2 merge: a drop during a firmware upload from the menu is not a fault -----
+
+@pytest.mark.parametrize("long_session", [True, False], ids=["long", "short"])
+@pytest.mark.parametrize("flashing", [True, False], ids=["flashing", "not-flashing"])
+def test_a_drop_during_a_firmware_upload_is_info(session, plugin_mod, monkeypatch,
+                                                 long_session, flashing):
+    if long_session:
+        session.clock["step"] = plugin_mod.STABLE_SESSION_SECONDS
+    calls = {"n": 0}
+    real_connect = SessionClient.connect
+
+    async def _connect(self, login=True):
+        calls["n"] += 1
+        if calls["n"] > 1:
+            raise asyncio.CancelledError
+        return await real_connect(self, login)
+    monkeypatch.setattr(SessionClient, "connect", _connect)
+
+    async def _sleep(secs):
+        # The upload starts during the session (the connect's own Came Online
+        # clears any earlier mark), then the node drops to flash.
+        if flashing:
+            session._ota_flashing[MAC] = plugin_mod.time.time()
+        session.clock["t"] += session.clock["step"]
+        for c in SessionClient.instances:
+            c._connection = None
+    monkeypatch.setattr(plugin_mod.asyncio, "sleep", _sleep)
+    _run(session)
+    infos = [r.getMessage() for r in session.log_records if r.levelno == logging.INFO]
+    upload = f"{MAC}: disconnected for its firmware upload"
+    drops = [m for m in _warnings(session) if "dropped" in m or "connection failed" in m]
+    if flashing:
+        assert upload in infos
+        assert drops == [], drops
+    else:
+        assert upload not in infos
+        assert len(drops) == 1, _warnings(session)
+        if long_session:
+            assert drops[0] == f"{MAC}: connection dropped"
+        else:
+            assert "dropped after only" in drops[0]

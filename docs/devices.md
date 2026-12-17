@@ -16,7 +16,7 @@ A device with nothing to control but with readings becomes an **ESPHome Sensor N
 | Shown as | What it means |
 |---|---|
 | **Connected** | True while the plugin has a working connection to the device. It is set afresh when the plugin starts, whether or not **Auto-create Indigo devices on discovery** is ticked. |
-| **Status** | **Online**, **Disconnected**, **Needs encryption key** or **Bad key**. The [When something goes wrong](troubleshooting.md) page explains the last two. |
+| **Status** | **Online**, **Disconnected**, **Needs encryption key** or **Bad key**. The [When something goes wrong](troubleshooting.md) page explains the last two. A copy of another ESPHome device in Indigo (made with Duplicate, say) is shown in error as **duplicate** and is not updated. Delete or disable one of the two. |
 | **Last Seen** | The date and time of the last reading the device sent, such as `2026-09-27T09:15:04`. |
 | **ipAddress**, **macAddress**, **boardModel**, **esphomeVersion** | The device's network address, its MAC address (a number every network device is made with), the board it runs on, and the version of ESPHome on it. If the device already offers a reading with one of these names, that reading is used instead. |
 
@@ -54,7 +54,7 @@ For a device whose main job is to switch something on and off, such as a smart p
 
 ## ESPHome Light Node
 
-For a device whose main job is a light. **Turn On**, **Turn Off**, **Toggle**, **Set Brightness**, **Brighten By** and **Dim By** all work. **Turn On** brings a light that is off back at full brightness.
+For a device whose main job is a light. **Turn On**, **Turn Off**, **Toggle**, **Set Brightness**, **Brighten By** and **Dim By** all work. **Turn On** brings a light that is off back at the brightness it last had while on, as Indigo's own dimmers do, and setting a brightness sends exactly that. **Toggle** goes by what the light last reported.
 
 | Shown as | What it means |
 |---|---|
@@ -94,15 +94,18 @@ For a thermostat or heat pump controller. Indigo's usual thermostat controls wor
 | **HVAC Action** | What it is doing now, such as heating, cooling or idle. |
 | **Preset** | The preset it is on, if it uses them. |
 
-When the device is made, the plugin reads its lowest and highest temperatures and the modes it accepts, and shows them in the device's settings.
+Indigo's fan mode control sets the unit's fan to Auto or Always On, where the unit offers them, and shows which it is on. **Send Status Request** writes its latest readings again. A setpoint of 0 is sent like any other. Built from the documents, not yet proven.
+
+When the device is made, the plugin reads its lowest and highest temperatures, the modes and fan modes it accepts, and shows them in the device's settings.
 
 ## ESPHome Lock Node
 
 For a lock. Indigo shows it as a relay, where **on means locked**.
 
-- **Turn On** locks, **Turn Off** unlocks, and **Toggle** does whichever it is not.
+- **Turn On** locks, **Turn Off** unlocks, and **Toggle** does whichever it last reported it is not. While the plugin does not know (a jammed lock, say), **Toggle** sends nothing.
+- A lock whose configuration asks for a code is sent nothing by **Turn On**, **Turn Off** or **Toggle**: use the **Lock or Unlock With a Code** action. Built from the documents, not yet proven.
 - **Lock State** shows the lock's own word for what it is doing: **locked**, **unlocked**, **jammed**, **locking**, **unlocking**, **opening**, **open** or **unknown**. While it is locking or unlocking, Indigo shows it as locked.
-- The **Lock - Open (latch release)** action releases the latch, for a lock that can.
+- The **Lock - Open (latch release)** action releases the latch, for a lock that can. It works on a lock's own entity device too.
 
 ## ESPHome Sensor Node
 

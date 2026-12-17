@@ -7,6 +7,18 @@ nav_order: 9
 
 The newest version is at the top.
 
+## 0.12.0 — 17 December 2026
+
+These are the fixes from a full review of the plugin, 70 findings in all. Where a fix touches something not yet seen on real hardware, it is built from the documents and not yet proven.
+
+**Connections.** ESPHome Bridge now copes better when a device or the network misbehaves. A device that hits an unexpected error is retried after a minute instead of being stuck until a restart. A wrong or badly formed encryption key now reads **Bad key**, as it should. A device that keeps connecting and dropping straight away is backed off rather than retried every few seconds, and each drop is reported once. Each device keeps the relay it controls when new firmware lists its entities in another order. When a device must change type, the log says so with both device numbers, and the name, folder and settings carry over. Stopping the plugin is quicker and tidier, discovery no longer leaves network listeners open, and with automatic creation turned off the plugin only talks to devices that already have an Indigo device.
+
+**Controls, actions and triggers.** Controls on an ESPHome sub-device now get their own Indigo devices, and commands reach the right one. **Turn On** for a light goes back to the brightness it last had, as Indigo's own dimmers do, and a set brightness is sent exactly. Actions and device triggers remember which entity and device they were made for, so new firmware that reorders the entities no longer sends a command to the wrong one, and an action whose entity has gone sends nothing and says so. **Toggle** goes by what the device last reported and does nothing when that is unknown. Numbers, levels, volumes and setpoints that are not real numbers are refused. Locks gain **Open** on lock entity devices and a new **Lock or Unlock With a Code** action, and a lock that needs a code is never sent a plain lock or unlock. Thermostats handle fan mode and **Send Status Request**, and a setpoint of 0 is no longer ignored. A copied device is spotted and marked instead of freezing the original.
+
+**Faults that could stop a connection.** A trigger that fails, a bad call from a device or a busy device log can no longer stop the plugin's connection to it. Forwarded log lines are marked as the device's own, and after a burst of 30 they are limited to one a second.
+
+**Device settings and firmware.** The MAC address and port in a device's settings are checked, and a device that its announcements cannot reach is reached at the address typed there, once the plugin has checked the device at that address has the right MAC address. **Upload Firmware** checks the file is firmware, warns that a plug may come back off, and no longer reports the expected drop as a fault.
+
 ## 0.11.0 — 10 December 2026
 
 Everything in this version is built from the ESPHome documents (the native API as its own Python library, aioesphomeapi, describes it) and has not yet been proven on real hardware. Reports are welcome.

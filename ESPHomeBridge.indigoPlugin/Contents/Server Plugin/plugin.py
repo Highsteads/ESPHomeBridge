@@ -4,9 +4,22 @@
 # Description: Indigo bridge for ESPHome devices via the Native API (port 6053).
 #              Auto-discovers via mDNS, connects per device via aioesphomeapi,
 #              maps each ESPHome entity to a native Indigo device.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.8.5-0.11.0)
-# Date:        10-12-2026
-# Version:     0.11.0
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.8.5-0.12.0)
+# Date:        17-12-2026
+# Version:     0.12.0
+#
+# v0.12.0 (17-12-2026): DEEP REVIEW FIXES (70 findings). Connections: an unexpected
+# error retries after a minute, a wrong or malformed key reads Bad key, a node that
+# connects and drops at once is backed off and reported once, the clean stop is
+# quicker, discovery closes its listeners, and with auto-create off only nodes with a
+# device are dialled. Entities: sub-device controls get their own devices, Turn On
+# goes back to a light's last brightness, saved actions and triggers remember their
+# entity by key and node by MAC, Toggle goes by the last report, values must be real
+# numbers, locks gain Open and Lock or Unlock With a Code, thermostats handle fan mode
+# and Status Request, a copied device is marked duplicate, trigger and log faults can
+# no longer stop a connection, and a node mDNS cannot reach is dialled at the address
+# in its settings once its MAC is checked. Upload Firmware checks the file and does
+# not report the expected drop as a fault.
 #
 # v0.11.0 (10-12-2026): EVERY ENTITY, NODE ACTIONS, EVENTS AND LOGS. Every further
 # control on a node (a second relay, a second light, a cover, a valve, a siren, an
@@ -166,7 +179,7 @@ except ImportError:
 # ============================================================
 
 PLUGIN_ID      = "com.clives.indigoplugin.esphomebridge"
-PLUGIN_VERSION = "0.11.0"
+PLUGIN_VERSION = "0.12.0"
 
 DEVICE_FOLDER_NAME = "ESPHome"
 
@@ -2491,6 +2504,7 @@ class Plugin(indigo.PluginBase):
                 if (self.discovered.get(mac) or {}).get("source") == "device":
                     got = normalise_mac(getattr(device_info, "mac_address", "") or "")
                     if got and got != mac:
+                        from aioesphomeapi import APIConnectionError
                         raise APIConnectionError(
                             f"the node at {d['ip']} is {got}, not {mac}; "
                             "check the IP address in the device's settings")

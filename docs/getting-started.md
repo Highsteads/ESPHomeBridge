@@ -11,7 +11,7 @@ This takes a few minutes, and most of it happens by itself.
 
 - Indigo 2025.2 or later.
 - One or more ESPHome devices already joined to your Wi-Fi.
-- The Mac that runs Indigo and your ESPHome devices on the **same home network**. The plugin finds devices by listening for the announcements they make, and those announcements do not cross from one network to another. If your router keeps smart-home gadgets on a separate network of their own, it has to be set to pass these announcements across, which most routers call **mDNS** or **multicast DNS**.
+- The Mac that runs Indigo and your ESPHome devices on the **same home network**. The plugin finds devices by listening for the announcements they make, and those announcements do not cross from one network to another. If your router keeps smart-home gadgets on a separate network of their own, it has to be set to pass these announcements across, which most routers call **mDNS** or **multicast DNS**. If that cannot be done, add the device yourself and type its IP address in its settings, and the plugin connects to that address.
 - If a device uses an encryption key, the key itself. It is the long string of letters and numbers, usually ending in `=`, on the `key:` line under `api:` and `encryption:` in the device's ESPHome configuration.
 
 ## What your ESPHome devices need

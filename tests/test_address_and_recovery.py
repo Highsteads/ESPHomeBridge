@@ -69,6 +69,8 @@ def test_mdns_updated_is_not_dropped(plugin, plugin_mod, monkeypatch):
         coro.close()
 
     monkeypatch.setattr(plugin_mod.asyncio, "run_coroutine_threadsafe", _fake_rcts)
+    # The handler is only scheduled onto a running loop.
+    plugin.async_loop = type("RunningLoop", (), {"is_running": lambda self: True})()
     plugin._on_mdns_service_state_change(None, "_esphomelib._tcp.local.",
                                          "esp-test-a1._esphomelib._tcp.local.",
                                          ServiceStateChange.Updated)
@@ -97,7 +99,8 @@ def _fake_service_info(ip, port=6053):
             await asyncio.sleep(0)     # a real yield, so two handlers interleave
             return True
 
-        def parsed_addresses(self):
+        def parsed_addresses(self, version=None):
+            # zeroconf's real signature: parsed_addresses(version=IPVersion.All)
             return [ip]
     return FakeInfo
 

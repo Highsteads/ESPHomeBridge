@@ -1,2 +1,2 @@
-aioesphomeapi>=24.0.0
+aioesphomeapi>=45.6.0,<46
 zeroconf>=0.130.0

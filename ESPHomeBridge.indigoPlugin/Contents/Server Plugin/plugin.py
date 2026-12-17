@@ -254,6 +254,31 @@ PARKED_RETRY_AFTER = 3600         # seconds
 # (closedPrefsConfigUi).
 PARK_NEEDS_KEY = "needs encryption key"
 
+# A session shorter than this does not count as the node being back: a node
+# that connects and drops straight away is backed off and counted towards the
+# park limit like any other failure, and its online/offline events and warnings
+# are given once per run of flaps rather than every few seconds.
+STABLE_SESSION_SECONDS = 60
+
+# How often the hold loop looks at a live connection.
+HOLD_POLL_SECONDS = 10
+
+# When a connection task stops on an error of the plugin's own (an Indigo call
+# that raised, say), the node is parked and tried again after this long, so one
+# bad moment cannot strand it until the plugin restarts.
+INTERNAL_ERROR_RETRY_AFTER = 60   # seconds
+
+# Each client gets this long to say goodbye before it is dropped by force.
+CLIENT_DISCONNECT_TIMEOUT = 2.0   # seconds
+
+# shutdown() waits this long for the asyncio thread to finish its clean stop.
+SHUTDOWN_JOIN_SECONDS = 8
+
+# A device with no Indigo node device is looked up again at most this often
+# while its state packets arrive, so a chatty unadopted node does not cost a
+# walk of the device list per packet.
+NO_NODE_DEVICE_CACHE_SECONDS = 30
+
 
 # ============================================================
 # Helpers
@@ -417,6 +442,13 @@ def normalise_mac(raw):
     if not raw:
         return ""
     return "".join(c for c in raw.upper() if c in "0123456789ABCDEF")[:12]
+
+
+def _txt_text(value):
+    """An mDNS TXT key or value as text; bad bytes become U+FFFD, never an error."""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return value if value is not None else ""
 
 
 def parse_ignore_list(raw):
@@ -959,6 +991,36 @@ def entity_kind(entity, kinds=None):
     return None
 
 
+# The ESPHome platform behind each kind, by the name aioesphomeapi gives its
+# Info class without "Info" ("Switch", "BinarySensor", "Lock"...). A state class
+# carries the same name with "State" or "EntityState" in its place, which is how
+# a state packet is matched to the right entity when two platforms on one node
+# happen to share a key (a key is unique only within its platform).
+_KIND_FOR_PLATFORM = {
+    cls_name[: -len("Info")]: kind
+    for cls_name, kind in ENTITY_KINDS_ORIGINAL + ENTITY_KINDS_ADDED
+}
+
+
+def esphome_platform(obj):
+    """The ESPHome platform name of an Info or State object, e.g. "Switch"."""
+    name = type(obj).__name__
+    for suffix in ("EntityState", "State", "Info"):
+        if name.endswith(suffix) and name != suffix:
+            return name[: -len(suffix)]
+    return name
+
+
+def state_kind(state):
+    """The kind (as in entityKeyMap) a state packet belongs to, or None if unknown."""
+    return _KIND_FOR_PLATFORM.get(esphome_platform(state))
+
+
+def _is_secondary_control(entity):
+    """A CONFIG or DIAGNOSTIC entity, or one the firmware hides by default."""
+    return _entity_category_int(entity) != 0 or bool(getattr(entity, "disabled_by_default", False))
+
+
 # ============================================================
 # Plugin
 # ============================================================
@@ -997,6 +1059,33 @@ class Plugin(indigo.PluginBase):
         self.async_loop = None
         self.async_thread = None
         self.async_started = threading.Event()
+        # Set inside the loop by _async_main; shutdown() sets it to end the
+        # loop cleanly (never loop.stop(), which leaves tasks pending).
+        self._stop_event = None
+        # True from the moment shutdown begins, so a connect task never reads
+        # its own clean stop as the node dropping.
+        self._stopping = False
+        # The loop thread came up and later ended while the plugin still runs:
+        # runConcurrentThread reports it once.
+        self._async_good_start = False
+        self._async_death_reported = False
+        # One AsyncZeroconf for the life of the loop; a rescan replaces only the
+        # browser (a new engine per rescan leaked port 5353 sockets).
+        self._zc = None
+        self._zc_browser = None
+        # mac -> monotonic time until which "no node device" is believed.
+        self._no_node_until = {}
+        # mac -> (entityKeyMap text, parsed map), so a state packet does not
+        # parse the whole map again when it has not changed.
+        self._em_cache = {}
+        # MACs whose node device could not be created because of its name,
+        # warned about once per run.
+        self._name_clash_warned = set()
+        # MACs whose node reported a different MAC from its advertisement,
+        # warned about once per run.
+        self._identity_warned = set()
+        # Monotonic clock, an attribute so tests can wind it on.
+        self._monotonic = time.monotonic
 
         # Strong references to the per-device connection tasks. asyncio only
         # holds a weak reference, so a task nobody keeps can be collected
@@ -1066,9 +1155,11 @@ class Plugin(indigo.PluginBase):
         try:
             import aioesphomeapi  # noqa: F401
             import zeroconf       # noqa: F401
-        except ImportError as exc:
+        except Exception as exc:
+            # Not only ImportError: a half-installed package can raise anything
+            # while it loads, and that used to abort startup with a raw traceback.
             self.logger.error(
-                f"Required dependency not installed: {exc}. "
+                f"Required dependency not installed or broken: {exc}. "
                 "Plugin will not function. Check requirements.txt processing."
             )
             return
@@ -1089,13 +1180,12 @@ class Plugin(indigo.PluginBase):
         )
         self.async_thread.start()
 
-        # Wait briefly for the loop to be running before scheduling work
+        # The thread runs _async_main to completion; _async_main sets
+        # async_started once its stop event exists.
         if not self.async_started.wait(timeout=5):
             self.logger.error("asyncio event loop failed to start within 5s")
             return
-
-        # Kick off the main coroutine
-        asyncio.run_coroutine_threadsafe(self._async_main(), self.async_loop)
+        self._async_good_start = True
         self.logger.info("ESPHome Bridge async loop running")
 
     def _migrate_to_v040(self):
@@ -1130,7 +1220,11 @@ class Plugin(indigo.PluginBase):
             if self._is_legacy_device(dev):
                 ids_to_delete.append((dev.id, dev.name))
         try:
-            self.pluginPrefs["migration_v040_saved_keys"] = json.dumps(saved_keys)
+            # Merge, never replace: a replay after a lost migrated_v040 flag must
+            # not throw away a key an earlier run saved.
+            merged = self._migration_saved_keys()
+            merged.update(saved_keys)
+            self.pluginPrefs["migration_v040_saved_keys"] = json.dumps(merged)
         except Exception as exc:
             self.logger.debug(f"failed to save migration keys: {exc}")
         deleted = 0
@@ -1299,13 +1393,20 @@ class Plugin(indigo.PluginBase):
             "FanInfo":     FanInfo,
             "CoverInfo":   CoverInfo,
         }
-        for cls_name, type_id in self._PRIMARY_TYPE_PRIORITY:
-            cls = type_class_map[cls_name]
-            for e in entities:
-                if isinstance(e, cls):
-                    if cls is LightInfo and light_is_status_only(e, entities):
-                        continue   # status LED — not the node's purpose
-                    return type_id, e
+        # A CONFIG or DIAGNOSTIC control, or one the firmware hides by default
+        # (a "restart" or "factory reset" switch, say), is the node's purpose
+        # only when it has no ordinary control at all. Picking it first by list
+        # order put a config switch behind the node device's On/Off.
+        for screen in (True, False):
+            for cls_name, type_id in self._PRIMARY_TYPE_PRIORITY:
+                cls = type_class_map[cls_name]
+                for e in entities:
+                    if isinstance(e, cls):
+                        if cls is LightInfo and light_is_status_only(e, entities):
+                            continue   # status LED — not the node's purpose
+                        if screen and _is_secondary_control(e):
+                            continue
+                        return type_id, e
         headline = pick_headline_sensor(entities)
         if headline is not None:
             return "esphomeSensor", headline
@@ -1342,7 +1443,11 @@ class Plugin(indigo.PluginBase):
             used_ids.add("primary")
         for kinds in (ENTITY_KINDS_ORIGINAL, ENTITY_KINDS_ADDED):
             for e in entities:
-                if primary_key is not None and getattr(e, "key", None) == primary_key:
+                # Skip the primary itself, and only it: a key is unique only
+                # within one platform, so a binary sensor sharing the primary
+                # switch's key is a different entity and gets its own state.
+                if (primary_key is not None and getattr(e, "key", None) == primary_key
+                        and esphome_platform(e) == esphome_platform(primary_entity)):
                     continue
                 kind = entity_kind(e, kinds)
                 if kind is None:
@@ -1448,45 +1553,117 @@ class Plugin(indigo.PluginBase):
         return state_list
 
     def shutdown(self):
-        if self.async_loop and self.async_loop.is_running():
-            # Cancel all tasks, then stop the loop
+        """Stop the asyncio side cleanly.
+
+        _async_main ends on its stop event, and on the way out cancels the
+        connect tasks, disconnects every client in parallel, closes zeroconf and
+        marks the node devices Disconnected. loop.stop() is never used: it left
+        the connect tasks pending, and one could read the clean stop as a drop
+        and fire Device Went Offline.
+        """
+        self._stopping = True
+        loop = self.async_loop
+        if loop is not None and loop.is_running() and self._stop_event is not None:
             try:
-                asyncio.run_coroutine_threadsafe(
-                    self._async_shutdown(), self.async_loop,
-                ).result(timeout=5)
-            except Exception as exc:
-                self.logger.debug(f"async shutdown error: {exc}")
-            self.async_loop.call_soon_threadsafe(self.async_loop.stop)
+                loop.call_soon_threadsafe(self._stop_event.set)
+            except RuntimeError:
+                pass   # the loop closed between the check and the call
         if self.async_thread and self.async_thread.is_alive():
-            self.async_thread.join(timeout=5)
+            self.async_thread.join(timeout=SHUTDOWN_JOIN_SECONDS)
 
     def _run_async_loop(self):
         asyncio.set_event_loop(self.async_loop)
-        self.async_started.set()
         try:
-            self.async_loop.run_forever()
+            self.async_loop.run_until_complete(self._async_main())
         except Exception:
             self.logger.exception("asyncio loop crashed")
         finally:
-            try:
-                self.async_loop.close()
-            except Exception:
-                pass
+            self._finish_loop(self.async_loop)
+
+    @staticmethod
+    def _finish_loop(loop):
+        """Cancel whatever is still pending, let it unwind, then close the loop."""
+        try:
+            pending = [t for t in asyncio.all_tasks(loop) if not t.done()]
+            for t in pending:
+                t.cancel()
+            if pending:
+                loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            loop.run_until_complete(loop.shutdown_asyncgens())
+        except Exception:
+            pass
+        try:
+            loop.close()
+        except Exception:
+            pass
+
+    def runConcurrentThread(self):
+        """Watch the asyncio thread. Everything else happens on that thread."""
+        try:
+            while True:
+                self.sleep(60)
+                self._check_async_thread()
+        except self.StopThread:
+            pass
+
+    def _check_async_thread(self):
+        """If the asyncio thread came up and has since ended while the plugin
+        is still running, say so once and mark the node devices disconnected:
+        otherwise the plugin looks started while nothing is being updated."""
+        if not self._async_good_start or self._stopping or self._async_death_reported:
+            return False
+        thread = self.async_thread
+        if thread is not None and thread.is_alive():
+            return False
+        self._async_death_reported = True
+        self.logger.error(
+            "The plugin's network thread has stopped, so no ESPHome device is being "
+            "updated. Restart the plugin (Plugins > ESPHome Bridge > Reload)."
+        )
+        try:
+            for dev in indigo.devices.iter("self"):
+                if dev.deviceTypeId not in self._OUR_DEVICE_TYPES:
+                    continue
+                try:
+                    dev.updateStatesOnServer([
+                        {"key": "connected", "value": False},
+                        {"key": "status",    "value": "Disconnected"},
+                    ])
+                except Exception as exc:
+                    self.logger.debug(f"{dev.name}: status write failed: {exc}")
+        except Exception as exc:
+            self.logger.debug(f"could not mark node devices disconnected: {exc}")
+        return True
 
     # --------------------------------------------------------
     # Async core
     # --------------------------------------------------------
 
+    async def _wait_for_stop(self, timeout):
+        """Sleep up to timeout seconds; True if the plugin is stopping."""
+        event = self._stop_event
+        if event is None:
+            await asyncio.sleep(timeout)
+            return self._stopping
+        try:
+            await asyncio.wait_for(event.wait(), timeout)
+            return True
+        except asyncio.TimeoutError:
+            return self._stopping
+
     async def _async_main(self):
-        """Main async entry point. Starts mDNS browsing and runs forever.
+        """Main async entry point. Starts mDNS browsing and runs until stopped.
 
         The browser start is retried with back-off: zeroconf can fail on a
         network that isn't up yet, and a single failure used to leave the
-        plugin alive but permanently blind.
+        plugin alive but permanently blind. It ends when shutdown() sets the
+        stop event, after the clean stop in _async_shutdown.
         """
+        self._stop_event = asyncio.Event()
+        self.async_started.set()
         backoff = RECONNECT_BACKOFF_INITIAL
         try:
-            while True:
+            while not self._stopping:
                 try:
                     await self._start_mdns_browser()
                     break
@@ -1496,20 +1673,28 @@ class Plugin(indigo.PluginBase):
                     self.logger.warning(
                         f"mDNS browser failed to start ({exc}); retrying in {backoff}s"
                     )
-                    await asyncio.sleep(backoff)
+                    if await self._wait_for_stop(backoff):
+                        break
                     backoff = min(backoff * 2, RECONNECT_BACKOFF_MAX)
             # Work happens via mDNS callbacks and per-device connection tasks
             # spawned by them; the loop itself only sweeps parked nodes.
-            while True:
-                await asyncio.sleep(60)
+            while not self._stopping:
+                if await self._wait_for_stop(60):
+                    break
                 try:
                     self._sweep_parked()
                 except Exception:
                     self.logger.exception("parked-node sweep failed")
         except asyncio.CancelledError:
-            return
+            pass
         except Exception:
             self.logger.exception("async main loop failed")
+        finally:
+            if self._stopping:
+                try:
+                    await self._async_shutdown()
+                except Exception as exc:
+                    self.logger.debug(f"async shutdown error: {exc}")
 
     def _spawn_task(self, coro, label):
         """Create a task, keep a strong reference, and log any exception.
@@ -1532,18 +1717,60 @@ class Plugin(indigo.PluginBase):
         task.add_done_callback(_done)
         return task
 
+    async def _disconnect_client(self, client):
+        """Say goodbye to one node within CLIENT_DISCONNECT_TIMEOUT, then drop it."""
+        try:
+            await asyncio.wait_for(client.disconnect(), CLIENT_DISCONNECT_TIMEOUT)
+            return
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+        try:
+            await client.disconnect(force=True)
+        except Exception:
+            pass
+
     async def _async_shutdown(self):
-        """Disconnect all device clients gracefully."""
-        for mac, conn in list(self.connections.items()):
-            client = conn.get("client")
-            if client is not None:
-                try:
-                    await client.disconnect()
-                except Exception:
-                    pass
-        if hasattr(self, "_zc_browser") and self._zc_browser is not None:
+        """Stop every connection cleanly. Runs on the loop, from _async_main.
+
+        Order matters: the stopping flag first, then the connect tasks are
+        cancelled before any client is disconnected under them, so none of them
+        reads the stop as the node dropping. Clients are disconnected in
+        parallel, each with its own short limit, so one slow node cannot use up
+        the time Indigo allows for a stop.
+        """
+        self._stopping = True
+        macs = list(self.connections)
+        current = asyncio.current_task()
+        tasks = [t for t in list(self._connect_tasks) if t is not current and not t.done()]
+        for t in tasks:
+            t.cancel()
+        if tasks:
+            await asyncio.wait(tasks, timeout=CLIENT_DISCONNECT_TIMEOUT + 1)
+        clients = [c.get("client") for c in list(self.connections.values())]
+        clients = [c for c in clients if c is not None]
+        if clients:
+            await asyncio.gather(*(self._disconnect_client(c) for c in clients),
+                                 return_exceptions=True)
+        await self._close_zeroconf()
+        for mac in macs:
             try:
-                await self._zc_browser.async_cancel()
+                self._update_node_status(mac, connected=False, status="Disconnected")
+            except Exception as exc:
+                self.logger.debug(f"{mac}: could not mark it disconnected: {exc}")
+
+    async def _close_zeroconf(self):
+        browser, self._zc_browser = self._zc_browser, None
+        if browser is not None:
+            try:
+                await browser.async_cancel()
+            except Exception:
+                pass
+        zc, self._zc = self._zc, None
+        if zc is not None:
+            try:
+                await zc.async_close()
             except Exception:
                 pass
 
@@ -1552,16 +1779,40 @@ class Plugin(indigo.PluginBase):
     # --------------------------------------------------------
 
     async def _start_mdns_browser(self):
-        """Set up zeroconf and an AsyncServiceBrowser for _esphomelib._tcp."""
+        """Set up zeroconf (once) and an AsyncServiceBrowser for _esphomelib._tcp.
+
+        A rescan replaces only the browser. A new AsyncZeroconf per rescan left
+        the old engine and its port 5353 sockets open until the plugin
+        restarted, on a Mac where 5353 is already contested.
+        """
         from zeroconf import IPVersion
         from zeroconf.asyncio import AsyncZeroconf, AsyncServiceBrowser
 
-        self._zc = AsyncZeroconf(ip_version=IPVersion.V4Only)
-        self._zc_browser = AsyncServiceBrowser(
-            self._zc.zeroconf,
-            MDNS_SERVICE_TYPE,
-            handlers=[self._on_mdns_service_state_change],
-        )
+        old_browser, self._zc_browser = self._zc_browser, None
+        if old_browser is not None:
+            try:
+                await old_browser.async_cancel()
+            except Exception:
+                pass
+        made_here = False
+        if self._zc is None:
+            self._zc = AsyncZeroconf(ip_version=IPVersion.V4Only)
+            made_here = True
+        try:
+            self._zc_browser = AsyncServiceBrowser(
+                self._zc.zeroconf,
+                MDNS_SERVICE_TYPE,
+                handlers=[self._on_mdns_service_state_change],
+            )
+        except Exception:
+            if made_here:
+                # A half-built engine is closed, not left holding its sockets.
+                zc, self._zc = self._zc, None
+                try:
+                    await zc.async_close()
+                except Exception:
+                    pass
+            raise
         self.logger.info(f"mDNS browser started (service type {MDNS_SERVICE_TYPE})")
 
     def _on_mdns_service_state_change(self, zeroconf, service_type, name, state_change):
@@ -1572,10 +1823,14 @@ class Plugin(indigo.PluginBase):
         # a new address (DHCP) is re-learnt without waiting for Removed/Added.
         if state_change not in (ServiceStateChange.Added, ServiceStateChange.Updated):
             return
-        asyncio.run_coroutine_threadsafe(
-            self._handle_mdns_added(zeroconf, service_type, name),
-            self.async_loop,
-        )
+        loop = self.async_loop
+        if loop is None or not loop.is_running() or self._stopping:
+            return
+        coro = self._handle_mdns_added(zeroconf, service_type, name)
+        try:
+            asyncio.run_coroutine_threadsafe(coro, loop)
+        except RuntimeError:
+            coro.close()   # the loop closed between the check and the call
 
     async def _handle_mdns_added(self, zeroconf, service_type, name):
         """Wrapper so one bad advertisement can't take discovery down silently."""
@@ -1593,14 +1848,18 @@ class Plugin(indigo.PluginBase):
             self.logger.debug(f"mDNS info request failed for {name}")
             return
 
-        # Extract device details
-        addresses = info.parsed_addresses() or []
+        # Extract device details. IPv4 only: the connection is made over
+        # IPv4, and an advertisement carrying only an AAAA record must not
+        # replace a working IPv4 address with a link-local IPv6 one.
+        from zeroconf import IPVersion
+        addresses = info.parsed_addresses(IPVersion.V4Only) or []
         ip   = addresses[0] if addresses else ""
         port = info.port or DEFAULT_API_PORT
-        # ESPHome's mDNS TXT record carries 'mac', 'version', 'platform'
+        # ESPHome's mDNS TXT record carries 'mac', 'version', 'platform'.
+        # Decoded leniently: one bad byte in a TXT record used to raise on
+        # every re-advertisement and fill the log with tracebacks.
         props = {
-            (k.decode() if isinstance(k, bytes) else k):
-            (v.decode() if isinstance(v, bytes) else v)
+            _txt_text(k): _txt_text(v)
             for k, v in (info.properties or {}).items()
         }
         mac      = normalise_mac(props.get("mac", ""))
@@ -1612,6 +1871,9 @@ class Plugin(indigo.PluginBase):
             return
 
         prev   = self.discovered.get(mac)
+        if not ip and prev is not None:
+            # No IPv4 address in this update: keep the one we had.
+            ip = prev.get("ip", "")
         is_new = prev is None
         moved  = (not is_new
                   and (prev.get("ip"), prev.get("port")) != (ip, port)
@@ -1701,6 +1963,12 @@ class Plugin(indigo.PluginBase):
         if mac in self.parked:
             self.logger.debug(f"{mac}: re-advertised but parked; leaving it alone")
             return False
+        if not self.auto_create_nodes and self._find_node_device(mac) is None:
+            # With auto-create off nothing is made for it, so a session would
+            # only take one of the node's few API client slots for nothing.
+            # Adding a device for it connects it (deviceStartComm).
+            self.logger.debug(f"{mac}: auto-create is off and it has no Indigo device; not connecting")
+            return False
         return True
 
     # --------------------------------------------------------
@@ -1717,17 +1985,28 @@ class Plugin(indigo.PluginBase):
         if conn is not None:
             conn["client"] = None
 
-    def _park_connection(self, mac, reason, failures):
-        """Stop retrying a node, and record why so it can be picked up later."""
+    def _park_connection(self, mac, reason, failures, retry_after=None):
+        """Stop retrying a node, and record why so it can be picked up later.
+
+        retry_after: seconds before the sweep tries it again (default
+        PARKED_RETRY_AFTER). Never raises: it is the last step of every way out
+        of a connect task, and a raise here would leave the slot taken.
+        """
         self._release_connection(mac)
         self.connections.pop(mac, None)
-        dev = self._find_node_device(mac)
-        self.parked[mac] = {
+        try:
+            dev = self._find_node_device(mac)
+        except Exception:
+            dev = None
+        entry = {
             "reason":    reason,
             "since":     time.time(),
             "failures":  failures,
             "device_id": dev.id if dev is not None else None,
         }
+        if retry_after is not None:
+            entry["retry_after"] = retry_after
+        self.parked[mac] = entry
 
     def _start_connection(self, mac, quiet=False):
         """Claim the node's connection slot NOW, then start its connect task.
@@ -1829,8 +2108,14 @@ class Plugin(indigo.PluginBase):
                 # all along is no reason to retry, and treating it as one woke a
                 # dead adopted node on every 60 s sweep, two warnings each time.
                 self._unpark(mac, "an Indigo device now exists for it")
-            elif now - entry.get("since", 0) >= PARKED_RETRY_AFTER:
+            elif now - entry.get("since", 0) >= entry.get("retry_after", PARKED_RETRY_AFTER):
                 self._unpark(mac, "back-off elapsed", quiet=True)
+        # A discovered node with nothing running and not parked: most often one
+        # passed over while auto-create was off, which the user has since turned
+        # on. _should_connect still says no to anything that should stay idle.
+        for mac in list(self.discovered):
+            if mac not in self.connections and mac not in self.parked:
+                self._connect_if_idle(mac, "found idle by the periodic sweep")
 
     def retry_nodes_awaiting_key(self, why):
         """Wake every node parked for want of a usable encryption key.
@@ -1878,7 +2163,110 @@ class Plugin(indigo.PluginBase):
             return self.default_encryption_key, "default"
         return None, ""
 
+    def _classify_connect_error(self, exc):
+        """What a failed connection attempt means, by the library's own classes.
+
+        Returns "bad_key", "plaintext", "needs_key" or "ordinary". By class
+        first, because aioesphomeapi 45.x raises a wrong Noise key as
+        InvalidEncryptionKeyAPIError ("<name>: Invalid encryption key:
+        received_name=..., received_mac=...") and a malformed key the same way
+        ("Malformed PSK"), neither of which is an InvalidAuthAPIError nor
+        contains the words the old text test looked for. The text tests stay as
+        a fallback for an older library that lacks a class.
+        """
+        import aioesphomeapi as _api
+        try:
+            from aioesphomeapi import core as _core
+        except ImportError:
+            _core = None
+
+        def _cls(name):
+            # Some (EncryptionErrorAPIError in 45.6.0) live only in core.
+            return getattr(_api, name, None) or getattr(_core, name, None)
+
+        msg = str(exc).lower()
+        invalid_auth   = _cls("InvalidAuthAPIError")
+        invalid_key    = _cls("InvalidEncryptionKeyAPIError")
+        frame_error    = _cls("EncryptionErrorAPIError")
+        plaintext      = _cls("EncryptionPlaintextAPIError")
+        requires_key   = _cls("RequiresEncryptionAPIError")
+
+        def _is(cls):
+            return cls is not None and isinstance(exc, cls)
+
+        # EncryptionErrorAPIError subclasses InvalidEncryptionKeyAPIError but is
+        # raised for a bad frame AFTER a good handshake: the key was right.
+        if _is(frame_error):
+            return "ordinary"
+        if (_is(invalid_auth) or _is(invalid_key)
+                or "invalid encryption key" in msg or "malformed psk" in msg):
+            return "bad_key"
+        if _is(plaintext) or "using plaintext" in msg or "plaintext protocol" in msg:
+            return "plaintext"
+        if (_is(requires_key) or "requires encryption" in msg
+                or ("encryption" in msg and "wrong" in msg)):
+            return "needs_key"
+        return "ordinary"
+
+    def _safely(self, label, fn, *args, **kwargs):
+        """Call an Indigo-facing step of the connect loop; log and carry on if it
+        raises. One raise there used to end the connect task and leave the
+        node's slot taken until the plugin restarted."""
+        try:
+            return fn(*args, **kwargs)
+        except Exception as exc:
+            self.logger.warning(f"{label} failed: {exc}")
+            return None
+
+    def _check_node_identity(self, mac, device_info):
+        """Warn once if the node reports a different MAC from its advertisement.
+
+        Only a warning: a MAC cannot tell a second network port from an
+        imitator, and refusing on it would silence a genuine node.
+        """
+        reported = normalise_mac(getattr(device_info, "mac_address", "") or "")
+        if not reported or reported == mac:
+            return True
+        if mac not in self._identity_warned:
+            self._identity_warned.add(mac)
+            self.logger.warning(
+                f"{mac}: the node at {self.discovered.get(mac, {}).get('ip', '?')} reports "
+                f"its MAC as {reported}, not the {mac} it advertises. It is treated as "
+                f"{mac}; if that is wrong, put one of them on the ignore list."
+            )
+        return False
+
     async def _connect_to_device(self, mac, quiet=False):
+        """Run one node's connection for as long as it should run.
+
+        Whatever ends it, the node's connection slot is given back: either
+        parked (so the sweep or a device change can wake it) or released. An
+        error of the plugin's own used to end the task and leave the slot
+        taken, and every way of connecting again refused while it was there.
+        """
+        slot = self.connections.get(mac)
+        if slot is None:
+            slot = {"client": None, "info": None, "entities": {}, "states": {}}
+            self.connections[mac] = slot
+        try:
+            await self._connect_loop(mac, slot, quiet=quiet)
+        except asyncio.CancelledError:
+            self.logger.debug(f"{mac}: connection task cancelled")
+            raise
+        except Exception as exc:
+            self.logger.error(
+                f"{mac}: its connection stopped on an internal error ({exc}). "
+                f"It will be tried again in about {INTERNAL_ERROR_RETRY_AFTER} seconds."
+            )
+            if self.connections.get(mac) is slot and not self._stopping:
+                self._park_connection(mac, f"internal error: {exc}", 0,
+                                      retry_after=INTERNAL_ERROR_RETRY_AFTER)
+        finally:
+            if self.connections.get(mac) is slot:
+                slot["client"] = None
+                self.connections.pop(mac, None)
+
+    async def _connect_loop(self, mac, slot, quiet=False):
         """Open a persistent aioesphomeapi connection to one ESPHome device.
         Auto-reconnects with backoff on disconnect. A fresh APIClient is
         created on each reconnect attempt to avoid 'Already connected' errors
@@ -1886,10 +2274,13 @@ class Plugin(indigo.PluginBase):
 
         quiet: a retry of a node already reported dead — failures go to DEBUG
         until it connects again.
+
+        A session must last STABLE_SESSION_SECONDS to count as the node being
+        back. A shorter one is a failure: backed off, counted towards the park
+        limit, and its warning and online/offline events come once per run of
+        such flaps rather than every few seconds.
         """
-        import aioesphomeapi as _api
-        from aioesphomeapi import APIClient, APIConnectionError, InvalidAuthAPIError
-        plaintext_error = getattr(_api, "EncryptionPlaintextAPIError", ())
+        from aioesphomeapi import APIClient
 
         d = self.discovered.get(mac)
         if not d or self._is_ignored(mac):
@@ -1899,18 +2290,25 @@ class Plugin(indigo.PluginBase):
 
         # "states" holds the last state object each entity sent (entity key ->
         # state), so a Status Request can re-write them without re-subscribing.
-        self.connections[mac] = {"client": None, "info": None, "entities": {}, "states": {}}
+        slot.update({"client": None, "info": None, "entities": {}, "states": {}})
         self.parked.pop(mac, None)
         backoff    = RECONNECT_BACKOFF_INITIAL
-        was_online = False
         failures   = 0
+        flaps      = 0        # sessions in a row shorter than STABLE_SESSION_SECONDS
+        announced  = False    # deviceOnline fired and not yet matched by deviceOffline
         last_error = ""
 
         while True:
+            if self._stopping:
+                return
             if self._node_is_disabled(mac):
                 # Disabled in Indigo while we were waiting to retry.
                 self.logger.debug(f"{mac}: Indigo device disabled; stopping connection attempts")
-                self._release_connection(mac)
+                self.connections.pop(mac, None)
+                return
+            if self._is_ignored(mac):
+                # Put on the ignore list during the back-off wait.
+                self.logger.info(f"{mac}: on the ignore list — stopping connection attempts")
                 self.connections.pop(mac, None)
                 return
 
@@ -1939,9 +2337,12 @@ class Plugin(indigo.PluginBase):
                 noise_psk=encryption_key,
                 client_info=f"Indigo ESPHomeBridge {PLUGIN_VERSION}",
             )
-            self.connections[mac]["client"] = client
+            slot["client"] = client
 
-            unsubscribe = None
+            unsubscribe   = None
+            session_start = None
+            outcome       = None   # None, or the _classify_connect_error result
+            failure_exc   = None
             try:
                 # Say it once per run; every back-off retry repeating it at INFO
                 # was ten lines an hour for a node that is simply switched off.
@@ -1950,14 +2351,18 @@ class Plugin(indigo.PluginBase):
                 else:
                     self.logger.debug(f"Connecting to {mac} at {d['ip']}:{d['port']}...")
                 await client.connect(login=True)
-                self.logger.info(f"Connected to {mac}")
+                if flaps == 0:
+                    self.logger.info(f"Connected to {mac}")
+                else:
+                    self.logger.debug(f"Connected to {mac} (after {flaps} short session(s))")
 
                 # Fetch device info + entity list
                 device_info = await client.device_info()
+                self._check_node_identity(mac, device_info)
                 entities, services = await client.list_entities_services()
-                self.connections[mac]["info"]     = device_info
-                self.connections[mac]["entities"] = {e.key: e for e in entities}
-                self.connections[mac]["services"] = {
+                slot["info"]     = device_info
+                slot["entities"] = {e.key: e for e in entities}
+                slot["services"] = {
                     getattr(svc, "name", ""): svc for svc in (services or [])
                     if getattr(svc, "name", "")
                 }
@@ -1967,22 +2372,23 @@ class Plugin(indigo.PluginBase):
                     f"esphome {device_info.esphome_version}, model {device_info.model}"
                 )
 
-                # v0.4.0: one Indigo device per node. _ensure_node_device
-                # picks the device type from the node's entity list and
-                # stores the entityKeyMap so state writes can be routed
-                # by entity_key. No per-entity device creation any more.
-                if self.auto_create_nodes:
-                    node_dev = self._ensure_node_device(mac, device_info, entities)
-                    if node_dev is not None and self.create_entity_devices:
-                        self._ensure_entity_devices(mac, node_dev, entities)
-                else:
-                    # _ensure_node_device is what marks the device Online, so
-                    # with auto-create off a device the user made by hand sat
-                    # at its old Connected/Status for as long as it was up.
+                # v0.4.0: one Indigo device per node. The auto-create preference
+                # gates only making a NEW device: an existing one (made earlier,
+                # or by hand) is always brought up to date, or with auto-create
+                # off a hand-made device got no entity map and no readings.
+                node_dev = self._ensure_node_device(
+                    mac, device_info, entities, allow_create=self.auto_create_nodes)
+                if node_dev is None:
                     self._update_node_status(mac, connected=True, status="Online")
+                elif self.create_entity_devices:
+                    self._ensure_entity_devices(mac, node_dev, entities,
+                                                allow_create=self.auto_create_nodes)
                 self._store_node_actions(mac, services)
                 self._set_entity_devices_connected(mac, True)
-                self._fire_event("deviceOnline", mac)
+                session_start = self._monotonic()
+                if flaps == 0:
+                    announced = True
+                    self._fire_event("deviceOnline", mac)
 
                 # subscribe_states is SYNCHRONOUS in aioesphomeapi (takes a
                 # callback, returns an unsubscribe callable). No await.
@@ -1996,163 +2402,194 @@ class Plugin(indigo.PluginBase):
                 self._subscribe_node_calls(mac, client)
                 self._apply_log_subscription(mac)
 
-                backoff    = RECONNECT_BACKOFF_INITIAL
-                failures   = 0
-                was_online = True
-                quiet      = False     # it works again: the next drop is news
+                quiet = False     # it works again: the next drop is news
 
-                # Hold the connection open. We use a long sleep rather than
-                # an event-driven wait because aioesphomeapi doesn't expose a
-                # disconnect-waiter; reconnect happens via the exception path
-                # when the TCP connection drops and the next state callback
-                # raises, or when our outer code disconnects on shutdown.
-                while self._client_is_connected(client) and not self._node_is_disabled(mac):
-                    await asyncio.sleep(10)
-                if not self._node_is_disabled(mac):
-                    self.logger.warning(f"{mac}: connection dropped")
+                # Hold the connection open. aioesphomeapi exposes no
+                # disconnect-waiter, so poll. A session that has lasted long
+                # enough announces the node back if a run of flaps held that back.
+                while (self._client_is_connected(client) and not self._stopping
+                       and not self._node_is_disabled(mac) and not self._is_ignored(mac)):
+                    await asyncio.sleep(HOLD_POLL_SECONDS)
+                    if (not announced and session_start is not None
+                            and self._monotonic() - session_start >= STABLE_SESSION_SECONDS):
+                        announced = True
+                        self._fire_event("deviceOnline", mac)
 
-            except InvalidAuthAPIError:
-                self.logger.error(
-                    f"{mac}: invalid API encryption key. Set the correct key in "
-                    "the device's Configure dialog, or in the plugin's default key, "
-                    "and it will reconnect straight away."
-                )
-                self._update_node_status(mac, connected=False, status="Bad key")
-                # PARK, don't just null the client. _release_connection leaves the
-                # MAC in self.connections, and a zombie entry there blocks BOTH
-                # recovery routes: _should_connect refuses while `mac in
-                # self.connections`, and deviceStartComm's retry only fires for a
-                # mac in self.parked. Correcting the key therefore did nothing and
-                # the node stayed dead until a plugin restart.
-                self._park_connection(mac, PARK_NEEDS_KEY, failures)
-                return  # don't keep retrying with a known-bad key
-            except (APIConnectionError, OSError, ConnectionError) as exc:
-                msg = str(exc).lower()
-                is_plaintext = ((plaintext_error and isinstance(exc, plaintext_error))
-                                or "using plaintext" in msg or "plaintext protocol" in msg)
-                # Device is plaintext but we sent an encryption handshake.
-                # Record that, so NO key source is offered to it again, and
-                # retry once straight away. Clearing only the device key used to
-                # hand the next attempt the migration or default key, which
-                # failed the same way, round and round with no back-off.
-                if is_plaintext and encryption_key is not None:
-                    self.plaintext_nodes.add(mac)
-                    if key_source == "device":
-                        # A key typed on a plaintext node is a real mistake —
-                        # this self-heals the freezer-plug case.
-                        self.logger.warning(
-                            f"{mac}: device is plaintext but had an encryption key set. "
-                            "Clearing the key and connecting without encryption."
-                        )
-                        if node_dev:
-                            try:
-                                props = dict(node_dev.pluginProps)
-                                props["encryptionKey"] = ""
-                                node_dev.replacePluginPropsOnServer(props)
-                            except Exception as clear_exc:
-                                self.logger.debug(f"failed to clear key: {clear_exc}")
-                    else:
-                        # A plugin-wide or migrated key simply does not apply to
-                        # this node. Expected, so not a warning.
-                        self.logger.info(
-                            f"{mac}: device does not use encryption; connecting "
-                            f"without the {key_source} key."
-                        )
-                    backoff = RECONNECT_BACKOFF_INITIAL
-                    continue   # one immediate retry; from now on no key is offered
-                # Told "plaintext" when no key was sent: falls through and is
-                # counted below like any other failure, never retried at once.
-
-                # 'Connection requires encryption' = device has API encryption
-                # set but we have no key for it. Give up rather than spam logs.
-                needs_key = "requires encryption" in msg or ("encryption" in msg and "wrong" in msg)
-                if needs_key and mac in self.plaintext_nodes:
-                    # Re-flashed with encryption since we decided it was
-                    # plaintext. Lift that, and if any key is on hand let the
-                    # next attempt use it — counted and backed off like any
-                    # other failure, so this can never spin.
-                    self.plaintext_nodes.discard(mac)
-                    if self._resolve_key(mac, node_dev)[0] is not None:
-                        needs_key = False
-                if needs_key:
-                    if node_dev:
-                        # Configured Indigo device without a usable key — actionable.
-                        self.logger.error(
-                            f"{mac}: {exc}. No usable encryption key. Set one in the "
-                            "device's Configure dialog and it will reconnect straight away."
-                        )
-                        self._update_node_status(mac, connected=False, status="Needs encryption key")
-                    else:
-                        # Discovered on the network but not set up in Indigo — an
-                        # expected state, not an error (see 'not configured is INFO
-                        # not ERROR'). Log at INFO so the event log stays clean.
-                        self.logger.info(
-                            f"{mac} at {d['ip']}: encrypted ESPHome device not set up "
-                            "in Indigo — add it and set its API encryption key to use it. "
-                            "Ignoring until then."
-                        )
-                    # Same reasoning as the InvalidAuthAPIError branch above: park it
-                    # so an edited key can wake it, rather than leaving a zombie
-                    # connections entry that blocks every retry path.
-                    self._park_connection(mac, PARK_NEEDS_KEY, failures)
-                    return
-                last_error = str(exc)
             except asyncio.CancelledError:
                 # The finally block below does the unsubscribe + disconnect;
                 # repeating them here just raises CancelledError again.
                 self.logger.debug(f"{mac}: connection task cancelled")
-                self._release_connection(mac)
                 return
             except Exception as exc:
-                last_error = str(exc) or exc.__class__.__name__
-                if failures == 0:
-                    self.logger.exception(f"{mac}: unexpected connection error")
+                failure_exc = exc
+                outcome = self._classify_connect_error(exc)
             finally:
                 if unsubscribe:
                     try:
                         unsubscribe()
                     except Exception:
                         pass
-                self._drop_log_subscription(mac)
+                self._safely(f"{mac}: dropping the log subscription",
+                             self._drop_log_subscription, mac)
+                await self._disconnect_client(client)
+                # The client is dead now: never leave it where an action would
+                # take it for a live one during the back-off wait.
+                if slot.get("client") is client:
+                    slot["client"] = None
+
+            if self._stopping:
+                return
+
+            # --- a key problem ends the run until the user acts ---
+            if outcome == "bad_key":
+                self.logger.error(
+                    f"{mac}: the API encryption key was refused ({failure_exc}). Set the "
+                    "correct key in the device's Configure dialog, or in the plugin's "
+                    "default key, and it will reconnect straight away."
+                )
+                self._safely(f"{mac}: status update", self._update_node_status,
+                             mac, connected=False, status="Bad key")
+                if announced:
+                    self._safely(f"{mac}: Device Went Offline trigger",
+                                 self._fire_event, "deviceOffline", mac)
+                # PARK, don't just null the client: a zombie entry in
+                # self.connections blocks every recovery route.
+                self._park_connection(mac, PARK_NEEDS_KEY, failures)
+                return
+            if outcome == "plaintext" and encryption_key is not None:
+                # Device is plaintext but we sent an encryption handshake.
+                # Record that, so NO key source is offered to it again, and
+                # retry once straight away. Clearing only the device key used to
+                # hand the next attempt the migration or default key, which
+                # failed the same way, round and round with no back-off.
+                self.plaintext_nodes.add(mac)
+                if key_source == "device":
+                    # A key typed on a plaintext node is a real mistake —
+                    # this self-heals the freezer-plug case.
+                    self.logger.warning(
+                        f"{mac}: device is plaintext but had an encryption key set. "
+                        "Clearing the key and connecting without encryption."
+                    )
+                    if node_dev:
+                        try:
+                            props = dict(node_dev.pluginProps)
+                            props["encryptionKey"] = ""
+                            node_dev.replacePluginPropsOnServer(props)
+                        except Exception as clear_exc:
+                            self.logger.debug(f"failed to clear key: {clear_exc}")
+                else:
+                    # A plugin-wide or migrated key simply does not apply to
+                    # this node. Expected, so not a warning.
+                    self.logger.info(
+                        f"{mac}: device does not use encryption; connecting "
+                        f"without the {key_source} key."
+                    )
+                backoff = RECONNECT_BACKOFF_INITIAL
+                continue   # one immediate retry; from now on no key is offered
+            if outcome == "needs_key":
+                # 'Connection requires encryption' = device has API encryption
+                # set but we have no key for it.
+                stop_for_key = True
+                if mac in self.plaintext_nodes:
+                    # Re-flashed with encryption since we decided it was
+                    # plaintext. Lift that, and if any key is on hand let the
+                    # next attempt use it — counted and backed off like any
+                    # other failure, so this can never spin.
+                    self.plaintext_nodes.discard(mac)
+                    if self._resolve_key(mac, node_dev)[0] is not None:
+                        stop_for_key = False
+                if stop_for_key:
+                    if node_dev:
+                        # Configured Indigo device without a usable key — actionable.
+                        self.logger.error(
+                            f"{mac}: {failure_exc}. No usable encryption key. Set one in the "
+                            "device's Configure dialog and it will reconnect straight away."
+                        )
+                        self._safely(f"{mac}: status update", self._update_node_status,
+                                     mac, connected=False, status="Needs encryption key")
+                    else:
+                        # Discovered on the network but not set up in Indigo — an
+                        # expected state, not an error. INFO keeps the log clean.
+                        self.logger.info(
+                            f"{mac} at {d['ip']}: encrypted ESPHome device not set up "
+                            "in Indigo — add it and set its API encryption key to use it. "
+                            "Ignoring until then."
+                        )
+                    if announced:
+                        self._safely(f"{mac}: Device Went Offline trigger",
+                                     self._fire_event, "deviceOffline", mac)
+                    self._park_connection(mac, PARK_NEEDS_KEY, failures)
+                    return
+            if failure_exc is not None:
+                last_error = str(failure_exc) or failure_exc.__class__.__name__
+                known = (OSError, ConnectionError, asyncio.TimeoutError)
                 try:
-                    await client.disconnect()
-                except Exception:
+                    from aioesphomeapi import APIConnectionError
+                    known = known + (APIConnectionError,)
+                except ImportError:
                     pass
+                if not isinstance(failure_exc, known) and failures == 0:
+                    self.logger.error(
+                        f"{mac}: unexpected connection error: {last_error}",
+                        exc_info=failure_exc,
+                    )
 
             # --- the connection is down; decide whether to try again ---
             # Whatever happens next, the node's entity devices are offline now.
-            self._set_entity_devices_connected(mac, False)
+            self._safely(f"{mac}: entity device status", self._set_entity_devices_connected, mac, False)
             if self._is_ignored(mac):
                 # Added to the ignore list while this task was running.
                 self.logger.info(f"{mac}: on the ignore list — stopping connection attempts")
-                self._release_connection(mac)
+                if announced:
+                    self._safely(f"{mac}: Device Went Offline trigger",
+                                 self._fire_event, "deviceOffline", mac)
                 self.connections.pop(mac, None)
                 return
             if self._node_is_disabled(mac):
                 # Disabled in Indigo: _stop_if_disabled dropped us on purpose.
                 self.logger.debug(f"{mac}: Indigo device disabled; stopping connection attempts")
-                self._release_connection(mac)
                 self.connections.pop(mac, None)
                 return
-            node = self._find_node_device(mac)
-            if was_online:
-                # A drop after a good session isn't evidence the node is bogus,
-                # so the failure count starts again from scratch.
-                was_online = False
-                failures   = 0
-                backoff    = RECONNECT_BACKOFF_INITIAL
-                self._fire_event("deviceOffline", mac)
+
+            node = self._safely(f"{mac}: device lookup", self._find_node_device, mac)
+            dropped = session_start is not None and failure_exc is None
+            already_said = False
+            if session_start is not None:
+                lasted = self._monotonic() - session_start
+                if announced:
+                    announced = False
+                    self._safely(f"{mac}: Device Went Offline trigger",
+                                 self._fire_event, "deviceOffline", mac)
+                if lasted >= STABLE_SESSION_SECONDS:
+                    # A drop after a good session isn't evidence the node is
+                    # bogus, so the failure count starts again from scratch.
+                    flaps    = 0
+                    failures = 0
+                    backoff  = RECONNECT_BACKOFF_INITIAL
+                    if dropped:
+                        last_error = "the connection dropped"
+                        self.logger.warning(f"{mac}: connection dropped")
+                        already_said = True
+                else:
+                    flaps += 1
+                    if dropped:
+                        last_error = f"the connection dropped after {int(lasted)} s"
+                    if flaps == 1 and not quiet:
+                        self.logger.warning(
+                            f"{mac}: connection dropped after only {int(lasted)} s; "
+                            "treated as a failure and retried with back-off until it stays up"
+                        )
+                        already_said = True
             failures += 1
             if node:
-                try:
-                    node.updateStateOnServer("connected", False)
-                    node.updateStateOnServer("status", "Disconnected")
-                except Exception:
-                    pass
+                self._safely(f"{mac}: status update", node.updateStatesOnServer, [
+                    {"key": "connected", "value": False},
+                    {"key": "status",    "value": "Disconnected"},
+                ])
 
             # Adaptive logging: say it plainly once, then go quiet. A quiet run
             # is the hourly retry of a node already reported dead.
-            if failures == 1 and not quiet:
+            if failures == 1 and not quiet and not already_said:
                 self.logger.warning(
                     f"{mac} at {d['ip']}: connection failed: {last_error}. "
                     f"Retrying quietly with back-off."
@@ -2189,8 +2626,40 @@ class Plugin(indigo.PluginBase):
                 self._park_connection(mac, last_error, failures)
                 return
 
-            await asyncio.sleep(backoff)
+            if await self._wait_for_stop(backoff):
+                return
             backoff = min(backoff * 2, RECONNECT_BACKOFF_MAX)
+
+    def _node_device_for_state(self, mac):
+        """_find_node_device for the state-packet path, with a short negative
+        cache: a node with no Indigo device used to cost a walk of the whole
+        device list for every packet it sent."""
+        until = self._no_node_until.get(mac)
+        if until is not None and mac not in self.nodes_by_mac:
+            if self._monotonic() < until:
+                return None
+            self._no_node_until.pop(mac, None)
+        dev = self._find_node_device(mac)
+        if dev is None:
+            self._no_node_until[mac] = self._monotonic() + NO_NODE_DEVICE_CACHE_SECONDS
+        else:
+            self._no_node_until.pop(mac, None)
+        return dev
+
+    def _entity_map_of(self, mac, dev):
+        """The node device's entityKeyMap, parsed once per change of its text."""
+        text = dev.pluginProps.get("entityKeyMap", "") or "{}"
+        cached = self._em_cache.get(mac)
+        if cached is not None and cached[0] == text:
+            return cached[1]
+        try:
+            em = json.loads(text)
+            if not isinstance(em, dict):
+                em = {}
+        except Exception:
+            em = {}
+        self._em_cache[mac] = (text, em)
+        return em
 
     def _on_entity_state(self, mac, state, replay=False):
         """v0.4.0: state updates land on the SINGLE node device for this
@@ -2211,23 +2680,28 @@ class Plugin(indigo.PluginBase):
         conn = self.connections.get(mac)
         if conn is not None and not is_event:
             conn.setdefault("states", {})[key] = state
-        dev = self._find_node_device(mac)
+        # A key is unique only within one platform, so a binary sensor can
+        # share its key with a switch. Match the state's own kind as well, or
+        # the sensor's reading landed in the switch's onOffState.
+        skind = state_kind(state)
+        dev = self._node_device_for_state(mac)
         if dev is not None:
-            try:
-                em = json.loads(dev.pluginProps.get("entityKeyMap", "") or "{}")
-            except Exception:
-                em = {}
-            # Find which state_id this entity belongs to (key -> state_id)
+            em = self._entity_map_of(mac, dev)
+            # Find which state_id this entity belongs to (key + kind -> state_id)
             state_id = None
             info = None
             for sid, einfo in em.items():
                 try:
-                    if int(einfo.get("key", -1)) == int(key):
-                        state_id = sid
-                        info = einfo
-                        break
-                except (TypeError, ValueError):
+                    if int(einfo.get("key", -1)) != int(key):
+                        continue
+                except (TypeError, ValueError, AttributeError):
                     continue
+                ekind = einfo.get("kind")
+                if skind is not None and ekind and ekind != "node" and ekind != skind:
+                    continue
+                state_id = sid
+                info = einfo
+                break
             # An entity not in the map was added after the device was last
             # updated; the map is rebuilt on the next connect.
             if state_id is not None:
@@ -2239,6 +2713,9 @@ class Plugin(indigo.PluginBase):
                 if is_event and not replay:
                     self._fire_node_event(dev, state_id, str(getattr(state, "event_type", "") or ""))
         edev = self._find_entity_device(mac, key)
+        if edev is not None and skind is not None \
+                and KIND_FOR_DEVICE_TYPE.get(edev.deviceTypeId, skind) != skind:
+            edev = None   # another platform's entity with the same key
         if edev is not None:
             try:
                 self._apply_state_to_device(edev, state)
@@ -2780,7 +3257,8 @@ class Plugin(indigo.PluginBase):
             self.nodes_by_mac.pop(mac, None)
         disabled = None
         for d in indigo.devices.iter("self"):
-            if d.address == mac and d.deviceTypeId in self._OUR_DEVICE_TYPES:
+            # Normalised: a MAC typed by hand as "aa:bb:..." is the same node.
+            if normalise_mac(d.address) == mac and d.deviceTypeId in self._OUR_DEVICE_TYPES:
                 if d.enabled:
                     self.nodes_by_mac[mac] = d
                     return d
@@ -2788,13 +3266,93 @@ class Plugin(indigo.PluginBase):
                     disabled = d
         return disabled if include_disabled else None
 
-    def _ensure_node_device(self, mac, device_info, entities):
-        """v0.4.0 one-device-per-node creator.
+    # Props a node device keeps when it has to be made again as another type.
+    # Capability props are left behind on purpose: a sensor's SupportsSensorValue
+    # carried onto a relay would give the relay a sensor value.
+    _CARRIED_NODE_PROPS = ("encryptionKey", "forwardLogs", "nodeLogLevel",
+                           "nodeActions", "entityDevicesMade")
+
+    def _pinned_primary(self, existing, entities):
+        """The existing device's primary entity, if the node still has it.
+
+        Matched by key AND kind (a key is unique only within one platform).
+        Returns the entity, or None when the device had no primary or it has
+        gone. Keeping it means a firmware change that adds or reorders switches
+        can never move an existing device, and every automation on it, onto
+        another relay.
+        """
+        try:
+            em = json.loads(existing.pluginProps.get("entityKeyMap", "") or "{}")
+            old = em.get("primary") if isinstance(em, dict) else None
+            old_key = int(old.get("key")) if isinstance(old, dict) else None
+        except (TypeError, ValueError, AttributeError):
+            old, old_key = None, None
+        if old_key is None:
+            return None
+        old_kind = old.get("kind") or KIND_FOR_DEVICE_TYPE.get(existing.deviceTypeId)
+        if existing.deviceTypeId == "esphomeSensor":
+            old_kind = old_kind or "sensor"
+        for e in entities:
+            try:
+                if int(getattr(e, "key", -1)) != old_key:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            if old_kind and old_kind != "node" and entity_kind(e, ENTITY_KINDS_ORIGINAL) != old_kind:
+                continue
+            return e
+        return None
+
+    @staticmethod
+    def _entity_label(entity):
+        if entity is None:
+            return "none"
+        return f"'{entity.name or getattr(entity, 'object_id', '') or entity.key}'"
+
+    def _free_device_name(self, wanted):
+        """wanted, or wanted with " 2", " 3"... if an Indigo device already has
+        that name. Indigo refuses a taken name and adds no suffix itself."""
+        try:
+            taken = {d.name for d in indigo.devices.iter()}
+        except Exception:
+            return wanted
+        if wanted not in taken:
+            return wanted
+        n = 2
+        while f"{wanted} {n}" in taken:
+            n += 1
+        return f"{wanted} {n}"
+
+    def _forget_migration_key(self, mac):
+        """The v0.4.0 snapshot's key for this MAC has done its job once a device
+        exists for it: drop it, so a key the user clears later is not offered
+        back to the node from the snapshot."""
+        saved = self._migration_saved_keys()
+        if mac not in saved:
+            return
+        saved.pop(mac, None)
+        try:
+            self.pluginPrefs["migration_v040_saved_keys"] = json.dumps(saved)
+        except Exception as exc:
+            self.logger.debug(f"{mac}: could not prune the saved migration key: {exc}")
+
+    def _ensure_node_device(self, mac, device_info, entities, allow_create=True):
+        """v0.4.0 one-device-per-node creator and updater.
 
         Picks the Indigo device type from the entity list (Lock > Climate >
         Switch > Light > Fan > Cover > else esphomeNode), builds the
         entityKeyMap describing every entity's state ID + kind, and
         creates or updates the single Indigo device for this node.
+
+        An existing device keeps its type and primary entity for as long as
+        the node still has that entity. Only when it has gone is the primary
+        chosen again (with a WARNING), and only a change of type makes the
+        device again, which loses its id: that is logged as a WARNING naming
+        what goes with it, and if the old device cannot be deleted nothing new
+        is made beside it.
+
+        allow_create: the auto-create preference. With it off an existing
+        device is still brought up to date; only a new one is not made.
 
         On create, looks up any saved encryption key from the v0.4.0
         migration snapshot and applies it so encrypted-rig style nodes
@@ -2806,64 +3364,107 @@ class Plugin(indigo.PluginBase):
         board = getattr(device_info, "model", "") or ""
         esp_v = getattr(device_info, "esphome_version", "") or ""
 
-        type_id, primary_entity = self._classify_node_type(entities)
-        entity_key_map = self._build_entity_key_map(entities, primary_entity)
-
-        # Per-type extra pluginProps (capabilities derived from primary entity)
-        extra_props = self._props_for_primary(type_id, primary_entity)
-
         existing = self._find_node_device(mac, include_disabled=True)
         if existing and not existing.enabled:
             # The user has switched it off. Neither update it nor create a
             # second device beside it.
             self.logger.debug(f"{mac}: Indigo device '{existing.name}' is disabled; leaving it alone")
             return None
-        if existing:
-            # In-place update — but if Indigo's existing deviceTypeId doesn't
-            # match the type we'd pick now, we can't just rename it in place
-            # (Indigo forbids deviceTypeId changes). Delete + recreate.
-            if existing.deviceTypeId != type_id:
-                self.logger.info(
-                    f"{mac}: device type changed "
-                    f"{existing.deviceTypeId} -> {type_id}; recreating"
-                )
-                preserved_key = existing.pluginProps.get("encryptionKey", "")
-                try:
-                    indigo.device.delete(existing.id)
-                except Exception as exc:
-                    self.logger.warning(f"failed to delete old node device: {exc}")
-                # Fall through to create
-                existing = None
-                if preserved_key:
-                    saved = self._migration_saved_keys()
-                    saved[mac] = preserved_key
-                    self.pluginPrefs["migration_v040_saved_keys"] = json.dumps(saved)
+        if existing is None and not allow_create:
+            return None
+
+        carried = {}
+        if existing and not entities:
+            # An empty entity list says nothing about what the node is: keep
+            # the type and the map it already has.
+            self.logger.debug(f"{mac}: the node listed no entities; keeping its device as it is")
+            type_id = existing.deviceTypeId
+            try:
+                entity_key_map = json.loads(existing.pluginProps.get("entityKeyMap", "") or "{}")
+            except Exception:
+                entity_key_map = {}
+            extra_props = {}
+        else:
+            pinned = self._pinned_primary(existing, entities) if existing else None
+            if pinned is not None:
+                type_id, primary_entity = existing.deviceTypeId, pinned
             else:
-                props = dict(existing.pluginProps)
-                props.update({
-                    "ip":             ip,
-                    "port":           str(port),
-                    "hostname":       host,
-                    "boardModel":     board,
-                    "esphomeVersion": esp_v,
-                    "entityKeyMap":   json.dumps(entity_key_map),
-                })
-                props.update(extra_props)
+                type_id, primary_entity = self._classify_node_type(entities)
+            entity_key_map = self._build_entity_key_map(entities, primary_entity)
+            # Per-type extra pluginProps (capabilities derived from primary entity)
+            extra_props = self._props_for_primary(type_id, primary_entity)
+
+            if existing and pinned is None and existing.deviceTypeId == type_id:
+                old_name = None
                 try:
-                    existing.replacePluginPropsOnServer(props)
-                    existing = indigo.devices[existing.id]   # re-fetch — stale
-                    existing.stateListOrDisplayStateIdChanged()
-                    existing.updateStateOnServer("connected", True)
-                    existing.updateStateOnServer("status",    "Online")
-                    self._write_node_info_states(existing, mac, ip, board, esp_v, entity_key_map)
-                except Exception as exc:
-                    self.logger.debug(f"props/state update failed for {mac}: {exc}")
-                self.nodes_by_mac[mac] = existing
-                return existing
+                    old = json.loads(existing.pluginProps.get("entityKeyMap", "") or "{}").get("primary")
+                    old_name = old.get("name") if isinstance(old, dict) else None
+                except Exception:
+                    old_name = None
+                if old_name is not None or primary_entity is not None:
+                    self.logger.warning(
+                        f"{existing.name} ({mac}): the entity it controlled "
+                        f"('{old_name}') is no longer on the node, so it now controls "
+                        f"{self._entity_label(primary_entity)}. Check any schedule, "
+                        "trigger or HomeKit accessory that uses this device."
+                    )
+
+        if existing and existing.deviceTypeId != type_id:
+            # Indigo forbids a deviceTypeId change, so it has to be made again.
+            self.logger.warning(
+                f"{existing.name} ({mac}, id {existing.id}): the node is now a "
+                f"{type_id}, not a {existing.deviceTypeId}, so the device is being made "
+                "again. Its id changes: triggers that watch it are deleted with it, and "
+                "schedules, action groups, control pages and HomeKit accessories that use "
+                "it need pointing at the new one."
+            )
+            try:
+                indigo.device.delete(existing.id)
+            except Exception as exc:
+                self.logger.warning(
+                    f"{existing.name} ({mac}): could not delete the old device ({exc}); "
+                    "leaving it as it is rather than making a second device beside it."
+                )
+                self.nodes_by_mac.pop(mac, None)
+                return None
+            self.nodes_by_mac.pop(mac, None)
+            carried = {k: existing.pluginProps.get(k) for k in self._CARRIED_NODE_PROPS
+                       if existing.pluginProps.get(k) not in (None, "")}
+            carried["_name"]     = existing.name
+            carried["_folderId"] = getattr(existing, "folderId", 0) or 0
+            carried["_oldId"]    = existing.id
+            existing = None
+
+        if existing:
+            props = dict(existing.pluginProps)
+            props.update({
+                "ip":             ip,
+                "port":           str(port),
+                "hostname":       host,
+                "boardModel":     board,
+                "esphomeVersion": esp_v,
+                "entityKeyMap":   json.dumps(entity_key_map),
+            })
+            props.update(extra_props)
+            try:
+                existing.replacePluginPropsOnServer(props)
+                existing = indigo.devices[existing.id]   # re-fetch — stale
+                existing.stateListOrDisplayStateIdChanged()
+                existing.updateStateOnServer("connected", True)
+                existing.updateStateOnServer("status",    "Online")
+                self._write_node_info_states(existing, mac, ip, board, esp_v, entity_key_map)
+            except Exception as exc:
+                self.logger.debug(f"props/state update failed for {mac}: {exc}")
+            self.nodes_by_mac[mac] = existing
+            self._forget_migration_key(mac)
+            return existing
 
         # Create new device
+        name = None
         try:
-            folder_id = self._ensure_device_folder(DEVICE_FOLDER_NAME)
+            folder_id = carried.pop("_folderId", 0) or self._ensure_device_folder(DEVICE_FOLDER_NAME)
+            old_name  = carried.pop("_name", None)
+            old_id    = carried.pop("_oldId", None)
             props = {
                 "address":        mac,
                 "hostname":       host,
@@ -2877,8 +3478,9 @@ class Plugin(indigo.PluginBase):
             saved = self._migration_saved_keys()
             if mac in saved:
                 props["encryptionKey"] = saved[mac]
+            props.update(carried)
             props.update(extra_props)
-            name = host or getattr(device_info, "name", "") or mac
+            name = self._free_device_name(old_name or host or getattr(device_info, "name", "") or mac)
             dev = indigo.device.create(
                 protocol=indigo.kProtocol.Plugin,
                 pluginId=self.pluginId,
@@ -2896,13 +3498,32 @@ class Plugin(indigo.PluginBase):
             dev.updateStateOnServer("status",    "Online")
             self._write_node_info_states(dev, mac, ip, board, esp_v, entity_key_map)
             self.nodes_by_mac[mac] = dev
-            self.logger.info(
-                f"Created Indigo device: {dev.name} ({mac}) type={type_id} "
-                f"with {len(entity_key_map)} entities mapped to states "
-                f"in folder '{DEVICE_FOLDER_NAME}'"
-            )
+            self._no_node_until.pop(mac, None)
+            self._forget_migration_key(mac)
+            if old_id is not None:
+                self.logger.warning(
+                    f"Made {dev.name} ({mac}) again as a {type_id}: new id {dev.id}, "
+                    f"replacing id {old_id}."
+                )
+            else:
+                self.logger.info(
+                    f"Created Indigo device: {dev.name} ({mac}) type={type_id} "
+                    f"with {len(entity_key_map)} entities mapped to states "
+                    f"in folder '{DEVICE_FOLDER_NAME}'"
+                )
             return dev
-        except Exception:
+        except Exception as exc:
+            if "NameNotUnique" in f"{type(exc).__name__} {exc}":
+                # The name was taken between the check and the create. Say it
+                # once, without a traceback; the next connect tries again.
+                if mac not in self._name_clash_warned:
+                    self._name_clash_warned.add(mac)
+                    self.logger.warning(
+                        f"{mac}: could not create its Indigo device because the name "
+                        f"'{name}' is already taken. Rename the other device, or add this "
+                        "one by hand."
+                    )
+                return None
             self.logger.exception(f"Failed to create node device for {mac}")
             return None
 
@@ -3041,7 +3662,7 @@ class Plugin(indigo.PluginBase):
                 continue
         return found
 
-    def _ensure_entity_devices(self, mac, node_dev, entities):
+    def _ensure_entity_devices(self, mac, node_dev, entities, allow_create=True):
         """Make an Indigo device for every further control on the node that
         has none, and keep the capability props of those that exist current.
 
@@ -3050,7 +3671,13 @@ class Plugin(indigo.PluginBase):
         item Make Devices for Every Control brings them back. A disabled one is
         left alone. Asyncio thread only.
         """
-        _, primary = self._classify_node_type(entities)
+        # The primary the node device actually holds (W1: it is kept across
+        # firmware changes, so classifying afresh here could disagree with it).
+        primary = self._pinned_primary(node_dev, entities)
+        if primary is None and '"primary"' not in (node_dev.pluginProps.get("entityKeyMap", "") or ""):
+            # No stored primary to keep (a device from before the map, or one
+            # made by hand): fall back to choosing it as a new node would.
+            _, primary = self._classify_node_type(entities)
         primary_key = getattr(primary, "key", None) if primary is not None else None
         try:
             made = set(int(k) for k in json.loads(node_dev.pluginProps.get("entityDevicesMade", "") or "[]"))
@@ -3077,6 +3704,8 @@ class Plugin(indigo.PluginBase):
                 continue
             if key in made and not force:
                 continue        # the user deleted it; leave it deleted
+            if not allow_create:
+                continue        # auto-create is off: keep only what exists
             dev = self._create_entity_device(mac, node_dev, e, type_id)
             if dev is not None:
                 made.add(key)
@@ -4432,15 +5061,23 @@ class Plugin(indigo.PluginBase):
     # --------------------------------------------------------
 
     def menuDiscoverDevices(self, valuesDict=None, typeId=None):
-        """Force a fresh mDNS query by restarting the browser (re-scans LAN)."""
-        async def _refresh():
-            if hasattr(self, "_zc_browser") and self._zc_browser is not None:
-                try:
-                    await self._zc_browser.async_cancel()
-                except Exception:
-                    pass
-            await self._start_mdns_browser()
-        asyncio.run_coroutine_threadsafe(_refresh(), self.async_loop)
+        """Force a fresh mDNS query by restarting the browser (re-scans LAN).
+
+        Only the browser is replaced; the one zeroconf engine is kept.
+        """
+        loop = self.async_loop
+        if loop is None or not loop.is_running():
+            self.logger.error(
+                "Cannot discover devices: the plugin's network side is not running. "
+                "Look earlier in the event log for a dependency or start-up error, "
+                "then reload the plugin."
+            )
+            return
+        try:
+            asyncio.run_coroutine_threadsafe(self._start_mdns_browser(), loop)
+        except RuntimeError as exc:
+            self.logger.error(f"Cannot discover devices: {exc}")
+            return
         self.logger.info("mDNS browser restarted - any retained advertisements will replay")
 
     def menuListSeenDevices(self, valuesDict=None, typeId=None):
@@ -4518,7 +5155,7 @@ class Plugin(indigo.PluginBase):
             seen_ips.add(ip)
         # Then any mDNS-discovered nodes not yet adopted (e.g. those
         # locked out by an unknown encryption key)
-        for mac, d in self.discovered.items():
+        for mac, d in list(self.discovered.items()):
             ip = d.get("ip", "")
             if not ip or ip in seen_ips:
                 continue

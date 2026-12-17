@@ -30,11 +30,11 @@ Open these by double-clicking an ESPHome device in Indigo. The plugin fills most
 
 | Setting | What it does |
 |---|---|
-| **MAC Address** | The device's MAC address, twelve letters and numbers with no colons. This is how the plugin knows which ESPHome device the Indigo device belongs to, so leave it as it is. |
-| **Hostname**, **IP Address**, **API Port** | The device's name and network address, and the port it listens on, 6053 unless its configuration says otherwise. The plugin fills these in from the device's announcement, and always connects to the address the device announces, so there is no need to change them. |
+| **MAC Address** | The device's MAC address, twelve letters and numbers. This is how the plugin knows which ESPHome device the Indigo device belongs to. Typed with colons or in small letters, it is stored the plugin's way when you save; anything that is not a MAC address is refused. |
+| **Hostname**, **IP Address**, **API Port** | The device's name and network address, and the port it listens on, 6053 unless its configuration says otherwise. The plugin fills these in from the device's announcement and uses the address the device announces. For a device whose announcements do not reach the Mac (one on another network, say), type its IP address and port here: if nothing has been heard from it a minute after the plugin starts, the plugin connects to that address, and checks the device there has the right MAC address before using it. The port must be a whole number from 1 to 65535. |
 | **API Encryption Key (Base64)** | This device's own encryption key, which it uses instead of the default. Leave it blank for a device with no key, or one that uses the default. If the device was waiting for a key, saving one here makes the plugin connect straight away. |
 | **Board** and **ESPHome Version** | The board the device runs on and the version of ESPHome on it. For information only. |
-| **Forward this node's log** | Copies the device's own log lines into Indigo's Event Log, each starting with the device's name. Off to start with. Built from the documents, not yet proven. |
+| **Forward this node's log** | Copies the device's own log lines into Indigo's Event Log, each starting with the device's name and `[node log]`. Off to start with. A burst of 30 lines goes straight through, then one a second; the Event Log says how many were left out. Built from the documents, not yet proven. |
 | **Lines at this level and above** | **Errors**, **Warnings** (warnings and errors, the default), **Info** (adds the settings the device prints when it starts) or **Debug**. A busy device at **Debug** writes a great many lines. |
 
 Some kinds of device show a little more, also for information only:

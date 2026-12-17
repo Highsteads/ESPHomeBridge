@@ -7,6 +7,9 @@
             <Field id="targetAddress" type="textfield" defaultValue="">
                 <Label>MAC Address (blank = any):</Label>
             </Field>
+            <Field id="onlineHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Fires each time the plugin connects to an ESPHome node: at start-up, and again after a drop. The MAC is the node's, as 12 hex digits (AA:BB:CC:DD:EE:FF works too). A node being flashed from Upload Firmware does not fire it.</Label>
+            </Field>
         </ConfigUI>
     </Event>
 
@@ -16,6 +19,9 @@
             <Field id="targetAddress" type="textfield" defaultValue="">
                 <Label>MAC Address (blank = any):</Label>
             </Field>
+            <Field id="offlineHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Fires once when a connection that was up drops. It does not fire for a node that never connected, one being flashed from Upload Firmware, one switched off in Indigo, or one added to the ignore list.</Label>
+            </Field>
         </ConfigUI>
     </Event>
 
@@ -23,7 +29,7 @@
         <Name>New ESPHome Device Discovered</Name>
         <ConfigUI>
             <Field id="info" type="label">
-                <Label>Fires whenever a previously-unseen ESPHome device is found via mDNS.</Label>
+                <Label>Fires whenever a previously-unseen ESPHome device is found via mDNS, once per device each time the plugin starts.</Label>
             </Field>
         </ConfigUI>
     </Event>
@@ -44,8 +50,11 @@
                 <Label>Event type (blank for any):</Label>
             </Field>
             <Field id="eventHelp" type="label" fontSize="small" fontColor="darkgray">
-                <Label>Fires when an ESPHome event entity (a doorbell, a button's single or double press) reports an event. The event type is one of those named in the node's YAML, for example double_click. The node device's state for the entity holds the last one.</Label>
+                <Label>Fires when an ESPHome event entity (a doorbell, a button's single or double press) reports an event. The event type is one of those named in the node's YAML, for example double_click. The node device's state for the entity holds the last one. It fires only while the node is connected, never for an event sent before the plugin connected, and not for a Status Request.</Label>
             </Field>
+            <Field id="nodeMac" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityDeviceId" type="textfield" hidden="true" defaultValue=""/>
         </ConfigUI>
     </Event>
 
@@ -68,8 +77,9 @@
                 <Label>Name (blank for any):</Label>
             </Field>
             <Field id="callHelp" type="label" fontSize="small" fontColor="darkgray">
-                <Label>Name is the event or action the node's YAML sends, for example esphome.doorbell_pressed or esphome.tag_scanned. The plugin never carries out the action itself: this trigger's own actions decide what happens. The node device's lastNodeCall and lastNodeCallData states hold what was sent.</Label>
+                <Label>Name is the event or action the node's YAML sends, for example esphome.doorbell_pressed or esphome.tag_scanned. The plugin never carries out the action itself: this trigger's own actions decide what happens. The node device's lastNodeCall and lastNodeCallData states hold what was sent. It fires only for a node that has an Indigo device, and the plugin sends no reply to an action that asks for one.</Label>
             </Field>
+            <Field id="nodeMac" type="textfield" hidden="true" defaultValue=""/>
         </ConfigUI>
     </Event>
 

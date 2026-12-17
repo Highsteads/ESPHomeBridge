@@ -14,8 +14,12 @@
             </Field>
             <Field id="value" type="textfield" defaultValue="0">
                 <Label>Value:</Label>
-                <Description>New numeric value (within the entity's min/max range)</Description>
+                <Description>Within the entity's range. An Indigo substitution such as %%v:12345%% works here.</Description>
             </Field>
+            <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityKind" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityDeviceId" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityName" type="textfield" hidden="true" defaultValue=""/>
         </ConfigUI>
     </Action>
 
@@ -31,15 +35,40 @@
                 <Label>Option:</Label>
                 <Description>Must exactly match one of the entity's options (case-sensitive)</Description>
             </Field>
+            <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityKind" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityDeviceId" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityName" type="textfield" hidden="true" defaultValue=""/>
         </ConfigUI>
     </Action>
 
-    <Action id="lockOpen" deviceFilter="self.esphomeLock">
+    <Action id="lockOpen" deviceFilter="self.esphomeLock,self.esphomeEntityLock">
         <Name>Lock - Open (latch release)</Name>
         <CallbackMethod>actionLockOpen</CallbackMethod>
         <ConfigUI>
             <Field id="info" type="label">
-                <Label>For locks that support latch-release (electric strike). Sends the OPEN command rather than LOCK/UNLOCK. Use only on devices whose YAML has supports_open=true.</Label>
+                <Label>For locks that support latch-release (electric strike). Sends the OPEN command rather than LOCK/UNLOCK. A lock whose YAML has no supports_open is sent nothing. A lock that needs a code uses Lock or Unlock With a Code instead.</Label>
+            </Field>
+        </ConfigUI>
+    </Action>
+
+    <Action id="lockWithCode" deviceFilter="self.esphomeLock,self.esphomeEntityLock">
+        <Name>Lock or Unlock With a Code</Name>
+        <CallbackMethod>actionLockWithCode</CallbackMethod>
+        <ConfigUI>
+            <Field id="command" type="menu" defaultValue="lock">
+                <Label>Do this:</Label>
+                <List>
+                    <Option value="lock">Lock</Option>
+                    <Option value="unlock">Unlock</Option>
+                    <Option value="open">Open (latch release)</Option>
+                </List>
+            </Field>
+            <Field id="code" type="textfield" defaultValue="">
+                <Label>Code:</Label>
+            </Field>
+            <Field id="lockCodeHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>For a lock whose YAML asks for a code: Turn On and Turn Off cannot carry one, so they send nothing to such a lock. The code is stored in this action as plain text. An Indigo substitution such as %%v:12345%% keeps it in a variable instead.</Label>
             </Field>
         </ConfigUI>
     </Action>
@@ -52,6 +81,10 @@
                 <Label>Button Entity:</Label>
                 <List class="self" method="getButtonEntities" filter=""/>
             </Field>
+            <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityKind" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityDeviceId" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityName" type="textfield" hidden="true" defaultValue=""/>
         </ConfigUI>
     </Action>
 
@@ -106,10 +139,14 @@
             <Field id="controlHelp" type="label" fontSize="small" fontColor="darkgray">
                 <Label>Reaches every switch, light, fan, cover, lock, valve, siren and media player on the node, including settings entities that have no device of their own. Level is brightness, fan speed, position or volume.</Label>
             </Field>
+            <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityKind" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityDeviceId" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityName" type="textfield" hidden="true" defaultValue=""/>
         </ConfigUI>
     </Action>
 
-    <Action id="stopMotion" deviceFilter="self">
+    <Action id="stopMotion" deviceFilter="self.esphomeCover,self.esphomeEntityCover,self.esphomeEntityValve">
         <Name>Stop Cover or Valve</Name>
         <CallbackMethod>actionStop</CallbackMethod>
     </Action>
@@ -125,6 +162,10 @@
             <Field id="value" type="textfield" defaultValue="">
                 <Label>Text:</Label>
             </Field>
+            <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityKind" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityDeviceId" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityName" type="textfield" hidden="true" defaultValue=""/>
         </ConfigUI>
     </Action>
 
@@ -142,6 +183,10 @@
             <Field id="valueHelp" type="label" fontSize="small" fontColor="darkgray">
                 <Label>A date as 2026-12-25, a time as 07:30 or 07:30:15, a date and time as 2026-12-25 07:30. Times are local.</Label>
             </Field>
+            <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityKind" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityDeviceId" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityName" type="textfield" hidden="true" defaultValue=""/>
         </ConfigUI>
     </Action>
 
@@ -160,6 +205,10 @@
                     <Option value="check">Check for an update</Option>
                 </List>
             </Field>
+            <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityKind" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityDeviceId" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="entityName" type="textfield" hidden="true" defaultValue=""/>
         </ConfigUI>
     </Action>
 

@@ -37,6 +37,9 @@ jobs:
       - name: Install plugin dependencies
         run: pip install -r "ESPHomeBridge.indigoPlugin/Contents/Server Plugin/requirements.txt"
       - name: Contract tests (pytest)
+        # A test skipped for want of aioesphomeapi fails the run here.
+        env:
+          REQUIRE_AIOESPHOMEAPI: "1"
         run: |
           pip install pytest
           python -m pytest tests -q

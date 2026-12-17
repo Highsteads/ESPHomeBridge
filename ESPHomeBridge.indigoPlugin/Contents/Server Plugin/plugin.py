@@ -4,9 +4,13 @@
 # Description: Indigo bridge for ESPHome devices via the Native API (port 6053).
 #              Auto-discovers via mDNS, connects per device via aioesphomeapi,
 #              maps each ESPHome entity to a native Indigo device.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.8.5-0.12.0)
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (0.8.5-0.12.1)
 # Date:        17-12-2026
-# Version:     0.12.0
+# Version:     0.12.1
+#
+# v0.12.1 (17-12-2026): the asyncio stop signal is self._loop_stop_event. 0.12.0
+#   named it _stop_event, which replaced the plugin host's own stop event of
+#   that name, so self.sleep() raised in runConcurrentThread every 10 s.
 #
 # v0.12.0 (17-12-2026): DEEP REVIEW FIXES (70 findings). Connections: an unexpected
 # error retries after a minute, a wrong or malformed key reads Bad key, a node that
@@ -179,7 +183,7 @@ except ImportError:
 # ============================================================
 
 PLUGIN_ID      = "com.clives.indigoplugin.esphomebridge"
-PLUGIN_VERSION = "0.12.0"
+PLUGIN_VERSION = "0.12.1"
 
 DEVICE_FOLDER_NAME = "ESPHome"
 
@@ -1195,7 +1199,7 @@ class Plugin(indigo.PluginBase):
         self.async_started = threading.Event()
         # Set inside the loop by _async_main; shutdown() sets it to end the
         # loop cleanly (never loop.stop(), which leaves tasks pending).
-        self._stop_event = None
+        self._loop_stop_event = None
         # True from the moment shutdown begins, so a connect task never reads
         # its own clean stop as the node dropping.
         self._stopping = False
@@ -1702,9 +1706,9 @@ class Plugin(indigo.PluginBase):
         """
         self._stopping = True
         loop = self.async_loop
-        if loop is not None and loop.is_running() and self._stop_event is not None:
+        if loop is not None and loop.is_running() and self._loop_stop_event is not None:
             try:
-                loop.call_soon_threadsafe(self._stop_event.set)
+                loop.call_soon_threadsafe(self._loop_stop_event.set)
             except RuntimeError:
                 pass   # the loop closed between the check and the call
         if self.async_thread and self.async_thread.is_alive():
@@ -1780,7 +1784,7 @@ class Plugin(indigo.PluginBase):
 
     async def _wait_for_stop(self, timeout):
         """Sleep up to timeout seconds; True if the plugin is stopping."""
-        event = self._stop_event
+        event = self._loop_stop_event
         if event is None:
             await asyncio.sleep(timeout)
             return self._stopping
@@ -1798,7 +1802,7 @@ class Plugin(indigo.PluginBase):
         plugin alive but permanently blind. It ends when shutdown() sets the
         stop event, after the clean stop in _async_shutdown.
         """
-        self._stop_event = asyncio.Event()
+        self._loop_stop_event = asyncio.Event()
         self.async_started.set()
         backoff = RECONNECT_BACKOFF_INITIAL
         try:

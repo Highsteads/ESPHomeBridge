@@ -7,6 +7,10 @@ nav_order: 9
 
 The newest version is at the top.
 
+## 0.12.1 — 17 December 2026
+
+Fixes an error that 0.12.0 wrote to the Event Log every ten seconds on some systems ("Event.wait() takes 1 positional argument"). The plugin's own stop signal for its network thread shared a name with one the plugin host keeps on every plugin, so the host's was replaced. It now has a name of its own, and a test checks the plugin never reuses that name.
+
 ## 0.12.0 — 17 December 2026
 
 These are the fixes from a full review of the plugin, 70 findings in all. Where a fix touches something not yet seen on real hardware, it is built from the documents and not yet proven.

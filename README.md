@@ -2,7 +2,7 @@
 
 **Bring your ESPHome plugs, lights and sensors into Indigo, found by themselves and talked to directly over your home network.**
 
-**Version:** 0.12.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2025.2 or later
+**Version:** 0.12.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2025.2 or later
 
 **[Read the full guide](https://highsteads.github.io/ESPHomeBridge/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -60,6 +60,8 @@ I have tested switches, lights, fans, blinds and sensors on Athom smart plugs an
 The [full guide](https://highsteads.github.io/ESPHomeBridge/) goes through each step, explains every setting, and covers what to do if something does not work.
 
 ## What's new
+
+**v0.12.1** — Fixes an error that 0.12.0 wrote to the Event Log every ten seconds on some systems: the plugin's own stop signal shared a name with one the plugin host keeps.
 
 **v0.12.0** — Fixes from a full review of the plugin, 70 in all. A device that misbehaves is retried and backed off sensibly, and a wrong key reads **Bad key**. Controls on an ESPHome sub-device get their own Indigo devices. **Turn On** brings a light back at its last brightness, and saved actions and triggers keep working when new firmware reorders a device's entities. Locks gain **Open** and **Lock or Unlock With a Code**, thermostats handle fan mode, and a device on another network is reached at the address typed in its settings. **Upload Firmware** checks the file and no longer reports the expected drop as a fault.
 

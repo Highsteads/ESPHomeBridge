@@ -33,13 +33,23 @@ BAD_KEY_MAC = "AABBCC334455"   # stand-in — never a real MAC from the author's
 
 
 class BadKeyClient:
-    """Refuses the handshake the way a wrong noise_psk does."""
+    """Refuses the handshake the way a wrong noise_psk does.
+
+    FIXTURE SOURCE: aioesphomeapi 45.6.0 _frame_helper/noise.py raises a wrong
+    key as InvalidEncryptionKeyAPIError(f"{log_name}: Invalid encryption key",
+    server_name, server_mac) (noise.py:324 and :349), whose constructor appends
+    ": received_name=..., received_mac=..." (core.py:285). It is NOT an
+    InvalidAuthAPIError, which this fixture raised until 17-12-2026 and so tested
+    the plugin's assumption rather than the library.
+    """
 
     def __init__(self, *args, **kwargs):
         pass
 
     async def connect(self, login=True):
-        raise aioesphomeapi.InvalidAuthAPIError("Invalid encryption key")
+        raise aioesphomeapi.InvalidEncryptionKeyAPIError(
+            "esp-kitchen-334455 @ 192.168.1.55: Invalid encryption key",
+            "esp-kitchen-334455", "AA:BB:CC:33:44:55")
 
     async def disconnect(self):
         return None

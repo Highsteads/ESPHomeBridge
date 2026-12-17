@@ -260,7 +260,7 @@ def test_a_node_call_is_recorded_and_fires_triggers(plugin, fake_device, indigo_
     plugin._on_node_call(MAC, call)
     assert [c.args[0].id for c in fired.call_args_list] == [1, 2]
     assert node.states["lastNodeCall"] == "event esphome.doorbell_pressed"
-    assert json.loads(node.states["lastNodeCallData"]) == {"button": "front"}
+    assert json.loads(node.states["lastNodeCallData"]) == {"data": {"button": "front"}}
 
 
 def test_a_node_action_call_is_never_carried_out_by_the_plugin(plugin, fake_device,
@@ -312,7 +312,7 @@ def test_logs_are_forwarded_only_when_asked(plugin, fake_device, indigo_stub):
     on_log(SimpleNamespace(level=2, message=b"\x1b[33m[W][wifi:123]: weak signal\x1b[0m"))
     rec = plugin.log_records[-1]
     assert rec.levelno == logging.WARNING
-    assert rec.getMessage() == "Hall Node: [W][wifi:123]: weak signal"
+    assert rec.getMessage() == "Hall Node [node log]: [W][wifi:123]: weak signal"
     plugin._apply_log_subscription(MAC)                     # unchanged: no second subscription
     assert client.subscribe_logs.call_count == 1
 

@@ -27,6 +27,8 @@ These are under **Plugins → ESPHome Bridge**.
 4. Type the full path to the file in **Firmware .bin path**. In Finder you can select the file, hold the Option key, and choose **Copy as Pathname** from the Edit menu, then paste it in — the quote marks Finder adds are fine.
 5. Click the button to start.
 
-The plugin checks the file is there and is at least 100 KB, because ESPHome firmware is usually between 600 KB and 1.5 MB and anything much smaller is the wrong file. It closes its own connection to the device if it has one, sends the file in the background, and writes how it went to the Event Log. The device restarts itself a few seconds after a good upload, and the plugin connects to it again by itself.
+The plugin checks the file is there, is at least 100 KB (ESPHome firmware is usually between 600 KB and 1.5 MB) and starts the way an ESP32 or ESP8266 firmware file does, so a wrong file is refused before anything is sent. It closes its own connection to the device if it has one, sends the file in the background, and writes how it went to the Event Log. The device restarts itself a few seconds after a good upload, and the plugin connects to it again by itself. For five minutes from the start of the upload the drop is not reported as a fault, and **Went Offline** and **Came Online** triggers do not run for it.
+
+A plug or relay comes back after the restart as its configuration's `restore_mode` says, which may be off. Do not flash a plug that must stay on, such as a freezer's, unless its `restore_mode` keeps it on.
 
 The device needs its web page switched on, with `web_server:` in its configuration, because that is where the file is sent. The plugin does not send a web page username or password.

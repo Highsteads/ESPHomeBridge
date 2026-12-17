@@ -37,6 +37,9 @@
             <Field id="port" type="textfield" defaultValue="6053">
                 <Label>API Port:</Label>
             </Field>
+            <Field id="addressHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>The plugin finds the node on the network itself (mDNS) and fills in the IP address, port and hostname. Where mDNS cannot reach the node, on another VLAN for example, type its IP address and port here and the plugin connects to them. When mDNS does find the node, the address it gives is used.</Label>
+            </Field>
             <Field id="encryptionKey" type="textfield" defaultValue="">
                 <Label>API Encryption Key (Base64):</Label>
                 <Description>From the device's YAML api: encryption: key: line. Leave blank for unencrypted API.</Description>
@@ -100,6 +103,9 @@
             <Field id="hostname" type="textfield" defaultValue=""><Label>Hostname:</Label></Field>
             <Field id="ip" type="textfield" defaultValue=""><Label>IP Address:</Label></Field>
             <Field id="port" type="textfield" defaultValue="6053"><Label>API Port:</Label></Field>
+            <Field id="addressHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>The plugin finds the node on the network itself (mDNS) and fills in the IP address, port and hostname. Where mDNS cannot reach the node, on another VLAN for example, type its IP address and port here and the plugin connects to them. When mDNS does find the node, the address it gives is used.</Label>
+            </Field>
             <Field id="encryptionKey" type="textfield" defaultValue="">
                 <Label>API Encryption Key (Base64):</Label>
                 <Description>From the device's YAML api: encryption: key: line. Leave blank for unencrypted API.</Description>
@@ -156,6 +162,9 @@
             <Field id="hostname" type="textfield" defaultValue=""><Label>Hostname:</Label></Field>
             <Field id="ip" type="textfield" defaultValue=""><Label>IP Address:</Label></Field>
             <Field id="port" type="textfield" defaultValue="6053"><Label>API Port:</Label></Field>
+            <Field id="addressHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>The plugin finds the node on the network itself (mDNS) and fills in the IP address, port and hostname. Where mDNS cannot reach the node, on another VLAN for example, type its IP address and port here and the plugin connects to them. When mDNS does find the node, the address it gives is used.</Label>
+            </Field>
             <Field id="encryptionKey" type="textfield" defaultValue="">
                 <Label>API Encryption Key (Base64):</Label>
                 <Description>From the device's YAML api: encryption: key: line. Leave blank for unencrypted API.</Description>
@@ -209,6 +218,9 @@
             <Field id="hostname" type="textfield" defaultValue=""><Label>Hostname:</Label></Field>
             <Field id="ip" type="textfield" defaultValue=""><Label>IP Address:</Label></Field>
             <Field id="port" type="textfield" defaultValue="6053"><Label>API Port:</Label></Field>
+            <Field id="addressHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>The plugin finds the node on the network itself (mDNS) and fills in the IP address, port and hostname. Where mDNS cannot reach the node, on another VLAN for example, type its IP address and port here and the plugin connects to them. When mDNS does find the node, the address it gives is used.</Label>
+            </Field>
             <Field id="encryptionKey" type="textfield" defaultValue="">
                 <Label>API Encryption Key (Base64):</Label>
             </Field>
@@ -241,6 +253,7 @@
             <State id="status"><ValueType>String</ValueType><TriggerLabel>Status Changed</TriggerLabel><ControlPageLabel>Status</ControlPageLabel></State>
             <State id="colorTemp"><ValueType>Integer</ValueType><TriggerLabel>Color Temp Changed</TriggerLabel><ControlPageLabel>Color Temp</ControlPageLabel></State>
             <State id="lastSeen"><ValueType>String</ValueType><TriggerLabel>Last Seen Changed</TriggerLabel><ControlPageLabel>Last Seen</ControlPageLabel></State>
+            <State id="lastOnLevel"><ValueType>Integer</ValueType><TriggerLabel>Last On Level Changed</TriggerLabel><ControlPageLabel>Last On Level</ControlPageLabel></State>
         </States>
     </Device>
 
@@ -254,6 +267,9 @@
             <Field id="hostname" type="textfield" defaultValue=""><Label>Hostname:</Label></Field>
             <Field id="ip" type="textfield" defaultValue=""><Label>IP Address:</Label></Field>
             <Field id="port" type="textfield" defaultValue="6053"><Label>API Port:</Label></Field>
+            <Field id="addressHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>The plugin finds the node on the network itself (mDNS) and fills in the IP address, port and hostname. Where mDNS cannot reach the node, on another VLAN for example, type its IP address and port here and the plugin connects to them. When mDNS does find the node, the address it gives is used.</Label>
+            </Field>
             <Field id="encryptionKey" type="textfield" defaultValue=""><Label>API Encryption Key (Base64):</Label></Field>
             <Field id="boardModel" type="textfield" readonly="true" defaultValue=""><Label>Board:</Label></Field>
             <Field id="esphomeVersion" type="textfield" readonly="true" defaultValue=""><Label>ESPHome Version:</Label></Field>
@@ -297,6 +313,9 @@
             <Field id="hostname" type="textfield" defaultValue=""><Label>Hostname:</Label></Field>
             <Field id="ip" type="textfield" defaultValue=""><Label>IP Address:</Label></Field>
             <Field id="port" type="textfield" defaultValue="6053"><Label>API Port:</Label></Field>
+            <Field id="addressHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>The plugin finds the node on the network itself (mDNS) and fills in the IP address, port and hostname. Where mDNS cannot reach the node, on another VLAN for example, type its IP address and port here and the plugin connects to them. When mDNS does find the node, the address it gives is used.</Label>
+            </Field>
             <Field id="encryptionKey" type="textfield" defaultValue=""><Label>API Encryption Key (Base64):</Label></Field>
             <Field id="boardModel" type="textfield" readonly="true" defaultValue=""><Label>Board:</Label></Field>
             <Field id="esphomeVersion" type="textfield" readonly="true" defaultValue=""><Label>ESPHome Version:</Label></Field>
@@ -340,6 +359,9 @@
             <Field id="hostname" type="textfield" defaultValue=""><Label>Hostname:</Label></Field>
             <Field id="ip" type="textfield" defaultValue=""><Label>IP Address:</Label></Field>
             <Field id="port" type="textfield" defaultValue="6053"><Label>API Port:</Label></Field>
+            <Field id="addressHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>The plugin finds the node on the network itself (mDNS) and fills in the IP address, port and hostname. Where mDNS cannot reach the node, on another VLAN for example, type its IP address and port here and the plugin connects to them. When mDNS does find the node, the address it gives is used.</Label>
+            </Field>
             <Field id="encryptionKey" type="textfield" defaultValue=""><Label>API Encryption Key (Base64):</Label></Field>
             <Field id="boardModel" type="textfield" readonly="true" defaultValue=""><Label>Board:</Label></Field>
             <Field id="esphomeVersion" type="textfield" readonly="true" defaultValue=""><Label>ESPHome Version:</Label></Field>
@@ -351,6 +373,7 @@
             <Field id="NumHumidityInputs" type="textfield" hidden="true" defaultValue="0"/>
             <Field id="SupportsHvacOperationMode" type="checkbox" hidden="true" defaultValue="true"/>
             <Field id="SupportsHvacFanMode" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="supportedFanModes" type="textfield" hidden="true" defaultValue=""/>
             <Field id="SupportsHeatSetpoint" type="checkbox" hidden="true" defaultValue="true"/>
             <Field id="SupportsCoolSetpoint" type="checkbox" hidden="true" defaultValue="true"/>
             <Field id="ShowCoolHeatEquipmentStateUI" type="checkbox" hidden="true" defaultValue="true"/>
@@ -392,6 +415,9 @@
             <Field id="hostname" type="textfield" defaultValue=""><Label>Hostname:</Label></Field>
             <Field id="ip" type="textfield" defaultValue=""><Label>IP Address:</Label></Field>
             <Field id="port" type="textfield" defaultValue="6053"><Label>API Port:</Label></Field>
+            <Field id="addressHelp" type="label" fontSize="small" fontColor="darkgray">
+                <Label>The plugin finds the node on the network itself (mDNS) and fills in the IP address, port and hostname. Where mDNS cannot reach the node, on another VLAN for example, type its IP address and port here and the plugin connects to them. When mDNS does find the node, the address it gives is used.</Label>
+            </Field>
             <Field id="encryptionKey" type="textfield" defaultValue=""><Label>API Encryption Key (Base64):</Label></Field>
             <Field id="boardModel" type="textfield" readonly="true" defaultValue=""><Label>Board:</Label></Field>
             <Field id="esphomeVersion" type="textfield" readonly="true" defaultValue=""><Label>ESPHome Version:</Label></Field>
@@ -435,6 +461,7 @@
             <Field id="nodeMac" type="textfield" readonly="true" defaultValue=""><Label>Node MAC Address:</Label></Field>
             <Field id="entityName" type="textfield" readonly="true" defaultValue=""><Label>Entity:</Label></Field>
             <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="deviceId" type="textfield" hidden="true" defaultValue=""/>
             <Field id="objectId" type="textfield" hidden="true" defaultValue=""/>
         </ConfigUI>
         <States>
@@ -454,6 +481,7 @@
             <Field id="nodeMac" type="textfield" readonly="true" defaultValue=""><Label>Node MAC Address:</Label></Field>
             <Field id="entityName" type="textfield" readonly="true" defaultValue=""><Label>Entity:</Label></Field>
             <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="deviceId" type="textfield" hidden="true" defaultValue=""/>
             <Field id="objectId" type="textfield" hidden="true" defaultValue=""/>
             <Field id="SupportsColor" type="checkbox" hidden="true" defaultValue="false"/>
             <Field id="SupportsRGB" type="checkbox" hidden="true" defaultValue="false"/>
@@ -463,6 +491,7 @@
         <States>
             <State id="connected"><ValueType>Boolean</ValueType><TriggerLabel>Connected Changed</TriggerLabel><ControlPageLabel>Connected</ControlPageLabel></State>
             <State id="colorTemp"><ValueType>Integer</ValueType><TriggerLabel>Color Temp Changed</TriggerLabel><ControlPageLabel>Color Temp</ControlPageLabel></State>
+            <State id="lastOnLevel"><ValueType>Integer</ValueType><TriggerLabel>Last On Level Changed</TriggerLabel><ControlPageLabel>Last On Level</ControlPageLabel></State>
         </States>
     </Device>
 
@@ -478,6 +507,7 @@
             <Field id="nodeMac" type="textfield" readonly="true" defaultValue=""><Label>Node MAC Address:</Label></Field>
             <Field id="entityName" type="textfield" readonly="true" defaultValue=""><Label>Entity:</Label></Field>
             <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="deviceId" type="textfield" hidden="true" defaultValue=""/>
             <Field id="objectId" type="textfield" hidden="true" defaultValue=""/>
             <Field id="speedLevels" type="textfield" readonly="true" defaultValue="0"><Label>Speed Levels:</Label></Field>
             <Field id="supportsOscillation" type="checkbox" hidden="true" defaultValue="false"/>
@@ -502,6 +532,7 @@
             <Field id="nodeMac" type="textfield" readonly="true" defaultValue=""><Label>Node MAC Address:</Label></Field>
             <Field id="entityName" type="textfield" readonly="true" defaultValue=""><Label>Entity:</Label></Field>
             <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="deviceId" type="textfield" hidden="true" defaultValue=""/>
             <Field id="objectId" type="textfield" hidden="true" defaultValue=""/>
             <Field id="supportsPosition" type="checkbox" hidden="true" defaultValue="true"/>
             <Field id="supportsTilt" type="checkbox" hidden="true" defaultValue="false"/>
@@ -526,6 +557,7 @@
             <Field id="nodeMac" type="textfield" readonly="true" defaultValue=""><Label>Node MAC Address:</Label></Field>
             <Field id="entityName" type="textfield" readonly="true" defaultValue=""><Label>Entity:</Label></Field>
             <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="deviceId" type="textfield" hidden="true" defaultValue=""/>
             <Field id="objectId" type="textfield" hidden="true" defaultValue=""/>
             <Field id="supportsOpen" type="checkbox" hidden="true" defaultValue="false"/>
             <Field id="requiresCode" type="checkbox" hidden="true" defaultValue="false"/>
@@ -548,6 +580,7 @@
             <Field id="nodeMac" type="textfield" readonly="true" defaultValue=""><Label>Node MAC Address:</Label></Field>
             <Field id="entityName" type="textfield" readonly="true" defaultValue=""><Label>Entity:</Label></Field>
             <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="deviceId" type="textfield" hidden="true" defaultValue=""/>
             <Field id="objectId" type="textfield" hidden="true" defaultValue=""/>
             <Field id="visualMin" type="textfield" readonly="true" defaultValue="0"><Label>Min Temperature:</Label></Field>
             <Field id="visualMax" type="textfield" readonly="true" defaultValue="0"><Label>Max Temperature:</Label></Field>
@@ -557,6 +590,7 @@
             <Field id="NumHumidityInputs" type="textfield" hidden="true" defaultValue="0"/>
             <Field id="SupportsHvacOperationMode" type="checkbox" hidden="true" defaultValue="true"/>
             <Field id="SupportsHvacFanMode" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="supportedFanModes" type="textfield" hidden="true" defaultValue=""/>
             <Field id="SupportsHeatSetpoint" type="checkbox" hidden="true" defaultValue="true"/>
             <Field id="SupportsCoolSetpoint" type="checkbox" hidden="true" defaultValue="true"/>
             <Field id="ShowCoolHeatEquipmentStateUI" type="checkbox" hidden="true" defaultValue="true"/>
@@ -580,6 +614,7 @@
             <Field id="nodeMac" type="textfield" readonly="true" defaultValue=""><Label>Node MAC Address:</Label></Field>
             <Field id="entityName" type="textfield" readonly="true" defaultValue=""><Label>Entity:</Label></Field>
             <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="deviceId" type="textfield" hidden="true" defaultValue=""/>
             <Field id="objectId" type="textfield" hidden="true" defaultValue=""/>
             <Field id="supportsPosition" type="checkbox" hidden="true" defaultValue="false"/>
             <Field id="supportsStop" type="checkbox" hidden="true" defaultValue="false"/>
@@ -603,6 +638,7 @@
             <Field id="nodeMac" type="textfield" readonly="true" defaultValue=""><Label>Node MAC Address:</Label></Field>
             <Field id="entityName" type="textfield" readonly="true" defaultValue=""><Label>Entity:</Label></Field>
             <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="deviceId" type="textfield" hidden="true" defaultValue=""/>
             <Field id="objectId" type="textfield" hidden="true" defaultValue=""/>
             <Field id="tones" type="textfield" readonly="true" defaultValue=""><Label>Tones:</Label></Field>
             <Field id="supportsVolume" type="checkbox" hidden="true" defaultValue="false"/>
@@ -625,6 +661,7 @@
             <Field id="nodeMac" type="textfield" readonly="true" defaultValue=""><Label>Node MAC Address:</Label></Field>
             <Field id="entityName" type="textfield" readonly="true" defaultValue=""><Label>Entity:</Label></Field>
             <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="deviceId" type="textfield" hidden="true" defaultValue=""/>
             <Field id="objectId" type="textfield" hidden="true" defaultValue=""/>
             <Field id="requiresCode" type="checkbox" hidden="true" defaultValue="false"/>
             <Field id="requiresCodeToArm" type="checkbox" hidden="true" defaultValue="false"/>
@@ -651,6 +688,7 @@
             <Field id="nodeMac" type="textfield" readonly="true" defaultValue=""><Label>Node MAC Address:</Label></Field>
             <Field id="entityName" type="textfield" readonly="true" defaultValue=""><Label>Entity:</Label></Field>
             <Field id="entityKey" type="textfield" hidden="true" defaultValue=""/>
+            <Field id="deviceId" type="textfield" hidden="true" defaultValue=""/>
             <Field id="objectId" type="textfield" hidden="true" defaultValue=""/>
             <Field id="supportsPause" type="checkbox" hidden="true" defaultValue="false"/>
         </ConfigUI>

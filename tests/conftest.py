@@ -52,6 +52,10 @@ class FakeDevice:
         self.brightness    = 0
         self.refresh_calls = 0
         self.enabled       = True     # real Indigo devices always carry this
+        self.errorState    = ""
+
+    def setErrorStateOnServer(self, text):
+        self.errorState = text or ""
 
     def updateStateOnServer(self, key, value=None, uiValue=None):
         self.states[key] = value
@@ -154,12 +158,16 @@ _indigo.List       = list
 _indigo.server     = FakeServer()
 _indigo.devices    = FakeDeviceCollection()
 _indigo.device     = MagicMock()
+# Assigned, not left to MagicMock's __getattr__: pytest 9.2's monkeypatch undo
+# deletes an attribute it found only through __getattr__, and every later test
+# then gets AttributeError: create (seen in a clean venv, 17-12-2026).
+_indigo.device.create = MagicMock()
 _indigo.variables  = MagicMock()
 _indigo.variable   = MagicMock()
 _indigo.trigger    = MagicMock()
 for _name in ("kDeviceAction", "kDimmerAction", "kSensorAction",
               "kThermostatAction", "kUniversalAction", "kStateImageSel",
-              "kProtocol"):
+              "kProtocol", "kFanMode"):
     setattr(_indigo, _name, MagicMock())
 sys.modules["indigo"] = _indigo
 
@@ -200,3 +208,30 @@ def plugin(plugin_mod, indigo_stub):
     p.log_records = p.logger.handlers[0].records
     p.log_records.clear()
     return p
+
+
+# ==========================================================================
+# A run without aioesphomeapi skips most of the suite. Say so in the summary,
+# and fail when REQUIRE_AIOESPHOMEAPI=1 (CI sets it), so a broken install
+# cannot pass as a green run.
+# ==========================================================================
+
+def _library_skips(config):
+    reporter = config.pluginmanager.get_plugin("terminalreporter")
+    if reporter is None:
+        return []
+    return [r for r in reporter.stats.get("skipped", [])
+            if "aioesphomeapi" in str(getattr(r, "longrepr", ""))]
+
+
+def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    skips = _library_skips(config)
+    if skips:
+        terminalreporter.write_line(
+            f"{len(skips)} test file(s) or test(s) skipped because aioesphomeapi is not "
+            "installed: those parts of the plugin were not tested in this run.")
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if os.environ.get("REQUIRE_AIOESPHOMEAPI") == "1" and _library_skips(session.config):
+        session.exitstatus = 1

@@ -11,7 +11,7 @@ Each section starts with what you see, then what it means and what to do.
 
 - Choose **Plugins → ESPHome Bridge → List Discovered Devices** and look in the Event Log. If the device is not listed at all, the plugin has not heard it announce itself.
   - Check the device is powered and on your Wi-Fi — if its configuration has `web_server:`, its web page opens when you type its network address into a browser.
-  - Check it is on the same network as the Mac that runs Indigo. Announcements do not cross from one network to another unless your router passes them on, which most routers call **mDNS** or **multicast DNS**.
+  - Check it is on the same network as the Mac that runs Indigo. Announcements do not cross from one network to another unless your router passes them on, which most routers call **mDNS** or **multicast DNS**. If you cannot change that, add the device yourself and type its IP address in its settings: the plugin then connects to that address.
   - Choose **Plugins → ESPHome Bridge → Discover ESPHome Devices Now**, which makes devices announce themselves again.
 - If it is listed as **IGNORED**, take it out of **Ignore these devices** in **Plugins → ESPHome Bridge → Configure**.
 - If it is listed as **DISCOVERED** or **PARKED**, look in the Event Log for a line about an **encrypted ESPHome device not set up in Indigo**. The device needs a key the plugin does not have. Either put the key in **Default API Encryption Key** in the plugin's settings, or add the device yourself as [Getting started](getting-started.md) describes.

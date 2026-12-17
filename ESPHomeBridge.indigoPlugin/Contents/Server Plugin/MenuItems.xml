@@ -36,7 +36,7 @@
                 <Description>Full path to firmware.ota.bin (or firmware.bin) produced by esphome compile.</Description>
             </Field>
             <Field id="info" type="label">
-                <Label>Uploads the file to the device's web_server /update endpoint over HTTP. Same mechanism the in-browser OTA form uses. Device reboots automatically after a successful upload (~10-15s).</Label>
+                <Label>Uploads the file to the device's web_server /update endpoint over HTTP. Same mechanism the in-browser OTA form uses. Device reboots automatically after a successful upload (~10-15s). A plug or relay comes back as its YAML's restore_mode says, which may be off: do not flash a plug that must stay on (a freezer, say) unless its restore_mode keeps it on.</Label>
             </Field>
         </ConfigUI>
     </MenuItem>

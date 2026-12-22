@@ -3,10 +3,10 @@
 # Filename:    test_no_pluginbase_name_clash.py
 # Description: The plugin must not reuse attribute names the plugin host's own
 #              PluginBase keeps on the plugin object. 0.12.0 set self._stop_event
-#              to an asyncio.Event, which replaced Woad's threading.Event of the
-#              same name: self.sleep() then raised in runConcurrentThread every
-#              10 s (seen live 17-12-2026). Names here are the host's private
-#              attributes as measured in Woad's runtime/indigo/_plugin.py.
+#              to an asyncio.Event, which replaced the host's threading.Event of
+#              the same name: self.sleep() then raised in runConcurrentThread
+#              every 10 s (seen live 17-12-2026). Names here are the host's
+#              private attributes, as measured on a running server.
 # Author:      CliveS & Claude Opus 5.5
 # Date:        17-12-2026
 # Version:     1.0
